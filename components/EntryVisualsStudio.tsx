@@ -39,22 +39,28 @@ import {
 } from '../lib/rankingAlignGrid';
 import {
   DEFAULT_GIRIS_ADJUST,
+  DEFAULT_GIRIS_BADGE_LOGO,
   DEFAULT_GIRIS_COLOR,
   DEFAULT_GIRIS_EFFECTS,
+  GIRIS_BADGE_LOGO_KEY,
   isColorAdjustActive,
+  normalizeGirisBadgeLogo,
   normalizeGirisEffects,
+  sameGirisBadgeLogo,
   GIRIS_CANVAS,
   GIRIS_DPI,
   girisPageSizeMm,
   refreshGirisPhoto,
   renderGirisVisual,
   type GirisAdjust,
+  type GirisBadgeLogo,
   type GirisEffects,
   type GirisPerson,
   type GirisRenderInfo,
+  type GirisSpecialty,
 } from '../lib/girisVisuals';
 
-type Specialty = 'LUXURY' | 'TİCARİ';
+type Specialty = GirisSpecialty;
 
 type Profile = GirisPerson & {
   key: string;
@@ -64,7 +70,7 @@ type Profile = GirisPerson & {
 
 type PersonSettings = { adjust: GirisAdjust; effects?: GirisEffects };
 
-type GirisSavedValue = PersonSettings | GirisAlignGrid;
+type GirisSavedValue = PersonSettings | GirisAlignGrid | GirisBadgeLogo;
 
 function isPersonSettings(value: unknown): value is PersonSettings {
   return Boolean(
@@ -72,6 +78,27 @@ function isPersonSettings(value: unknown): value is PersonSettings {
       typeof value === 'object' &&
       !Array.isArray(value) &&
       'adjust' in (value as Record<string, unknown>)
+  );
+}
+
+function isAlignGridValue(value: unknown): value is GirisAlignGrid {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      Array.isArray((value as GirisAlignGrid).v)
+  );
+}
+
+function isBadgeLogoValue(value: unknown): value is GirisBadgeLogo {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      'width' in (value as Record<string, unknown>) &&
+      'x' in (value as Record<string, unknown>) &&
+      !('adjust' in (value as Record<string, unknown>)) &&
+      !Array.isArray((value as { v?: unknown }).v)
   );
 }
 
@@ -291,6 +318,9 @@ export default function EntryVisualsStudio({
     v: [...DEFAULT_GIRIS_ALIGN_GRID.v],
     h: [...DEFAULT_GIRIS_ALIGN_GRID.h],
   });
+  const [logoDraft, setLogoDraft] = useState<GirisBadgeLogo>({
+    ...DEFAULT_GIRIS_BADGE_LOGO,
+  });
   const [previewInfo, setPreviewInfo] = useState<GirisRenderInfo | null>(null);
   const [previewReady, setPreviewReady] = useState(false);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -479,7 +509,7 @@ export default function EntryVisualsStudio({
 
   const savedGrid = useMemo(() => {
     const raw = settings[GIRIS_ALIGN_GRID_KEY];
-    if (!raw || isPersonSettings(raw)) return null;
+    if (!raw || !isAlignGridValue(raw)) return null;
     return normalizeGirisAlignGrid(raw);
   }, [settings]);
 
@@ -488,17 +518,30 @@ export default function EntryVisualsStudio({
     canSave && !sameGirisAlignGrid(gridDraft, activeGrid)
   );
 
+  const savedLogo = useMemo(() => {
+    const raw = settings[GIRIS_BADGE_LOGO_KEY];
+    if (!raw || !isBadgeLogoValue(raw)) return null;
+    return normalizeGirisBadgeLogo(raw);
+  }, [settings]);
+
+  const activeLogo = savedLogo || DEFAULT_GIRIS_BADGE_LOGO;
+  const logoDirty = Boolean(
+    canSave && !sameGirisBadgeLogo(logoDraft, activeLogo)
+  );
+
   const thumbKey = useCallback(
     (person: Profile) =>
       JSON.stringify([
         person.key,
         person.photoUrl,
         person.title,
+        person.specialty,
         adjustFor(person),
         effectsFor(person),
+        activeLogo,
         photoRevisions[person.key] || 0,
       ]),
-    [adjustFor, effectsFor, photoRevisions]
+    [adjustFor, effectsFor, activeLogo, photoRevisions]
   );
 
   useEffect(() => {
@@ -512,6 +555,7 @@ export default function EntryVisualsStudio({
         try {
           const { canvas, info } = await renderGirisVisual(person, adjustFor(person), effectsFor(person), {
             scale: THUMB_SCALE,
+            badgeLogo: activeLogo,
           });
           const blob = await new Promise<Blob>((resolve, reject) =>
             canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('thumb'))), 'image/jpeg', 0.86)
@@ -532,21 +576,32 @@ export default function EntryVisualsStudio({
     return () => {
       cancelled = true;
     };
-  }, [selected, thumbKey, adjustFor, effectsFor, isActive]);
+  }, [selected, thumbKey, adjustFor, effectsFor, activeLogo, isActive]);
 
   // Sürükleme sırasında kare kaçırmamak için: çizim sürerken gelen istek
   // biriktirilir, çizim bitince en güncel ayarla bir kez daha çizilir.
   const editingRef = useRef<Profile | null>(null);
-  const draftRef = useRef<{ adjust: GirisAdjust; effects: GirisEffects; before: boolean }>({
+  const draftRef = useRef<{
+    adjust: GirisAdjust;
+    effects: GirisEffects;
+    badgeLogo: GirisBadgeLogo;
+    before: boolean;
+  }>({
     adjust: DEFAULT_GIRIS_ADJUST,
     effects: DEFAULT_GIRIS_EFFECTS,
+    badgeLogo: DEFAULT_GIRIS_BADGE_LOGO,
     before: false,
   });
   const previewRenderRef = useRef({ busy: false, pending: false });
   useEffect(() => {
     editingRef.current = editing;
-    draftRef.current = { adjust: draftAdjust, effects: draftEffects, before: showBefore };
-  }, [editing, draftAdjust, draftEffects, showBefore]);
+    draftRef.current = {
+      adjust: draftAdjust,
+      effects: draftEffects,
+      badgeLogo: logoDraft,
+      before: showBefore,
+    };
+  }, [editing, draftAdjust, draftEffects, logoDraft, showBefore]);
 
   const paintPreview = useCallback(async () => {
     const state = previewRenderRef.current;
@@ -558,9 +613,12 @@ export default function EntryVisualsStudio({
     if (!person) return;
     state.busy = true;
     try {
-      const { adjust, effects, before } = draftRef.current;
+      const { adjust, effects, badgeLogo, before } = draftRef.current;
       const shown = before ? { ...effects, color: DEFAULT_GIRIS_COLOR } : effects;
-      const { canvas, info } = await renderGirisVisual(person, adjust, shown, { scale: PREVIEW_SCALE });
+      const { canvas, info } = await renderGirisVisual(person, adjust, shown, {
+        scale: PREVIEW_SCALE,
+        badgeLogo,
+      });
       const target = previewCanvasRef.current;
       if (target && editingRef.current === person) {
         target.getContext('2d')?.drawImage(canvas, 0, 0, target.width, target.height);
@@ -580,7 +638,7 @@ export default function EntryVisualsStudio({
 
   useEffect(() => {
     if (editing) void paintPreview();
-  }, [editing, draftAdjust, draftEffects, showBefore, paintPreview]);
+  }, [editing, draftAdjust, draftEffects, logoDraft, showBefore, paintPreview]);
 
   const openEditor = (person: Profile) => {
     setPreviewReady(false);
@@ -589,6 +647,7 @@ export default function EntryVisualsStudio({
     setDraftEffects(effectsFor(person));
     const grid = savedGrid || DEFAULT_GIRIS_ALIGN_GRID;
     setGridDraft({ v: [...grid.v], h: [...grid.h] });
+    setLogoDraft({ ...(savedLogo || DEFAULT_GIRIS_BADGE_LOGO) });
     setEditing(person);
   };
 
@@ -596,7 +655,8 @@ export default function EntryVisualsStudio({
     if (!editing || !settingsReady) return;
     const grid = savedGrid || DEFAULT_GIRIS_ALIGN_GRID;
     setGridDraft({ v: [...grid.v], h: [...grid.h] });
-  }, [editing, settingsReady, savedGrid]);
+    setLogoDraft({ ...(savedLogo || DEFAULT_GIRIS_BADGE_LOGO) });
+  }, [editing, settingsReady, savedGrid, savedLogo]);
 
   const saveDraft = async () => {
     if (!editing) return;
@@ -607,6 +667,10 @@ export default function EntryVisualsStudio({
 
   const saveGridDraft = async () => {
     await saveSettings(GIRIS_ALIGN_GRID_KEY, normalizeGirisAlignGrid(gridDraft));
+  };
+
+  const saveLogoDraft = async () => {
+    await saveSettings(GIRIS_BADGE_LOGO_KEY, normalizeGirisBadgeLogo(logoDraft));
   };
 
   const reloadPhoto = async (person: Profile) => {
@@ -669,7 +733,10 @@ export default function EntryVisualsStudio({
       person,
       override?.adjust || adjustFor(person),
       override?.effects || effectsFor(person),
-      { bleed }
+      {
+        bleed,
+        badgeLogo: editing ? logoDraft : activeLogo,
+      }
     ).then((r) => r.canvas);
 
   const downloadPdfOne = async (person: Profile, override?: { adjust: GirisAdjust; effects: GirisEffects }) => {
@@ -1123,13 +1190,92 @@ export default function EntryVisualsStudio({
                   ) : null}
 
                   <p className="mt-4 text-[12px] leading-relaxed text-[var(--z-muted)]">
-                    Fotoğrafı önizlemede sürükleyerek kaydırın. Grid çizgileri yüz oranını eşitlemek içindir;
-                    bir kez kaydedilince tüm giriş görsellerinde aynı kalır. PNG/PDF’ye çizilmez.
+                    Fotoğrafı önizlemede sürükleyerek kaydırın. Segment logosu (LUXURY / TİCARİ) üst köşede
+                    çizilir; konum/boyut bir kez kaydedilince tüm giriş görsellerinde ortak olur. Grid yalnızca
+                    hizalama içindir, PNG/PDF’ye çizilmez.
                   </p>
+
+                  {editing.specialty ? (
+                    <p className="mt-3 text-[12px] text-[var(--z-muted)]">
+                      Segment logo: <span className="text-[var(--z-fg)]">{editing.specialty}</span>
+                    </p>
+                  ) : (
+                    <p className="mt-3 text-[12px] text-[var(--z-muted)]">
+                      Bu danışmanda LUXURY/TİCARİ segmenti yok — üst logo çizilmez.
+                    </p>
+                  )}
 
                   <Slider label="Boyut" value={draftAdjust.scale} min={0.6} max={1.6} step={0.01} format={(v) => `%${Math.round(v * 100)}`} onChange={(v) => setDraftAdjust((c) => ({ ...c, scale: v }))} />
                   <Slider label="Yatay" value={draftAdjust.dx} min={-OFFSET_LIMIT} max={OFFSET_LIMIT} step={1} format={(v) => `${v}px`} onChange={(v) => setDraftAdjust((c) => ({ ...c, dx: v }))} />
                   <Slider label="Dikey" value={draftAdjust.dy} min={-OFFSET_LIMIT} max={OFFSET_LIMIT} step={1} format={(v) => `${v}px`} onChange={(v) => setDraftAdjust((c) => ({ ...c, dy: v }))} />
+
+                  <div className="mt-6 border-t border-[var(--z-border)] pt-5">
+                    <p className="text-[12px] font-medium text-[var(--z-fg)]">Segment logosu</p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[var(--z-muted)]">
+                      LUXURY / commercial · konum ve boyut ortak · sistem kaydı
+                    </p>
+                    <Slider
+                      label="Logo boyutu"
+                      value={logoDraft.width}
+                      min={80}
+                      max={900}
+                      step={4}
+                      format={(v) => `${v}px`}
+                      onChange={(v) =>
+                        setLogoDraft((current) =>
+                          normalizeGirisBadgeLogo({ ...current, width: v })
+                        )
+                      }
+                    />
+                    <Slider
+                      label="Logo yatay"
+                      value={logoDraft.x}
+                      min={0}
+                      max={GIRIS_CANVAS.width}
+                      step={4}
+                      format={(v) => `${v}px`}
+                      onChange={(v) =>
+                        setLogoDraft((current) =>
+                          normalizeGirisBadgeLogo({ ...current, x: v })
+                        )
+                      }
+                    />
+                    <Slider
+                      label="Logo dikey"
+                      value={logoDraft.y}
+                      min={0}
+                      max={Math.round(GIRIS_CANVAS.height / 2)}
+                      step={4}
+                      format={(v) => `${v}px`}
+                      onChange={(v) =>
+                        setLogoDraft((current) =>
+                          normalizeGirisBadgeLogo({ ...current, y: v })
+                        )
+                      }
+                    />
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={!canSave || !logoDirty}
+                        onClick={() => void saveLogoDraft()}
+                        className="z-btn-ghost px-3 py-1.5 text-[12px] disabled:opacity-40"
+                      >
+                        Logo’yu kaydet
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLogoDraft({ ...DEFAULT_GIRIS_BADGE_LOGO })}
+                        className="z-btn-ghost px-3 py-1.5 text-[12px]"
+                      >
+                        Sıfırla
+                      </button>
+                      {savedLogo ? (
+                        <span className="self-center text-[10px] text-[var(--z-muted)]">
+                          Kayıtlı
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
 
                   <GirisAlignGridControls
                     grid={gridDraft}

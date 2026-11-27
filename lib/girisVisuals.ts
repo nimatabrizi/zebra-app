@@ -31,6 +31,51 @@ export const GIRIS_LOGO = {
   width: 1060,
 } as const;
 
+export type GirisSpecialty = 'LUXURY' | 'TİCARİ';
+
+/** Üst köşe segment logosu (LUXURY / TİCARİ) — ortak konum/boyut */
+export type GirisBadgeLogo = {
+  x: number;
+  y: number;
+  width: number;
+};
+
+export const GIRIS_BADGE_LOGO_URLS: Record<GirisSpecialty, string> = {
+  LUXURY: '/templates/giris/luxury.png',
+  TİCARİ: '/templates/giris/commercial.png',
+};
+
+/** Sağ üst köşe varsayılanı (A4 300 DPI) */
+export const DEFAULT_GIRIS_BADGE_LOGO: GirisBadgeLogo = {
+  x: 1880,
+  y: 140,
+  width: 420,
+};
+
+export const GIRIS_BADGE_LOGO_KEY = 'logo|giris';
+
+export function normalizeGirisBadgeLogo(raw: unknown): GirisBadgeLogo {
+  const fallback = DEFAULT_GIRIS_BADGE_LOGO;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...fallback };
+  }
+  const obj = raw as Record<string, unknown>;
+  const clamp = (n: unknown, min: number, max: number, def: number) => {
+    const value = Number(n);
+    if (!Number.isFinite(value)) return def;
+    return Math.max(min, Math.min(max, Math.round(value)));
+  };
+  return {
+    x: clamp(obj.x, -400, GIRIS_CANVAS.width + 200, fallback.x),
+    y: clamp(obj.y, -400, GIRIS_CANVAS.height + 200, fallback.y),
+    width: clamp(obj.width, 80, 1200, fallback.width),
+  };
+}
+
+export function sameGirisBadgeLogo(a: GirisBadgeLogo, b: GirisBadgeLogo) {
+  return a.x === b.x && a.y === b.y && a.width === b.width;
+}
+
 export const GIRIS_LAYOUT = {
   background: '#000000',
   name: { centerX: 1240, baseline: 2853, size: 247.6, tracking: 3.2, maxWidth: 2120 },
@@ -331,7 +376,12 @@ export function measureFace(img: HTMLImageElement): Promise<FaceMetrics | null> 
 // Çizim
 // ---------------------------------------------------------------------------
 
-export type GirisPerson = { displayName: string; title: string; photoUrl: string | null };
+export type GirisPerson = {
+  displayName: string;
+  title: string;
+  photoUrl: string | null;
+  specialty?: GirisSpecialty | null;
+};
 
 export type GirisRenderInfo = {
   hasPhoto: boolean;
@@ -593,6 +643,8 @@ export type GirisRenderOptions = {
   /** Çıktı ölçeği (1 = 2480×3508). Önizlemeler için küçültülür. */
   scale?: number;
   bleed?: boolean;
+  /** Üst köşe segment logosu yerleşimi (ortak sistem kaydı). */
+  badgeLogo?: GirisBadgeLogo;
 };
 
 export async function renderGirisVisual(
@@ -603,10 +655,17 @@ export async function renderGirisVisual(
 ): Promise<{ canvas: HTMLCanvasElement; info: GirisRenderInfo }> {
   const k = options.scale ?? 1;
   const bleed = options.bleed ? GIRIS_BLEED_PX : 0;
+  const badgeLayout = normalizeGirisBadgeLogo(
+    options.badgeLogo || DEFAULT_GIRIS_BADGE_LOGO
+  );
+  const badgeUrl = person.specialty
+    ? GIRIS_BADGE_LOGO_URLS[person.specialty]
+    : null;
   await loadGirisFonts();
-  const [photo, logo] = await Promise.all([
+  const [photo, logo, badge] = await Promise.all([
     loadGirisPhoto(person.photoUrl),
     loadRankImage(GIRIS_LOGO.url),
+    badgeUrl ? loadRankImage(badgeUrl) : Promise.resolve(null),
   ]);
 
   const canvas = document.createElement('canvas');
@@ -637,6 +696,11 @@ export async function renderGirisVisual(
   ctx.save();
   ctx.scale(k, k);
   ctx.translate(bleed, bleed);
+  if (badge) {
+    const h =
+      (badge.naturalHeight / badge.naturalWidth) * badgeLayout.width;
+    ctx.drawImage(badge, badgeLayout.x, badgeLayout.y, badgeLayout.width, h);
+  }
   if (logo) {
     const h = (logo.naturalHeight / logo.naturalWidth) * GIRIS_LOGO.width;
     ctx.drawImage(logo, GIRIS_LOGO.x, GIRIS_LOGO.y, GIRIS_LOGO.width, h);
