@@ -278,12 +278,18 @@ export function isNamedUserAdmin(
   );
 }
 
-/** Kullanıcı yönetimi paneli erişimi — yalnızca Nima Tabrizi */
+/** Kullanıcı yönetimi paneli erişimi — Nima Tabrizi ve Elizaveta */
+const USER_ADMIN_NAMES = ['nima tabrizi', 'elizaveta'] as const;
+
 export function isUserAdmin(
   fullName?: string | null,
   _role?: AppRole | string | null
 ): boolean {
-  return isNimaTabrizi(fullName);
+  if (!fullName || typeof fullName !== 'string') return false;
+  const normalized = normalizePersonKey(fullName);
+  return USER_ADMIN_NAMES.some(
+    (name) => normalized === name || normalized.startsWith(`${name} `)
+  );
 }
 
 /** Rol → giriş sonrası varsayılan panel sekmesi (her zaman Genel Bakış) */
