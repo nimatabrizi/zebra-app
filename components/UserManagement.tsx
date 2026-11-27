@@ -121,6 +121,16 @@ const EMPTY_USER_FILTERS: UserListFilters = {
   hasPhoto: 'all',
 };
 
+/** kulup_uyelikleri içinden LUXURY / TİCARİ rozeti */
+function specialtyBadge(
+  kulup: string | null | undefined
+): 'LUXURY' | 'TİCARİ' | null {
+  const text = String(kulup || '').toLocaleUpperCase('tr-TR');
+  if (text.includes('LUXURY')) return 'LUXURY';
+  if (text.includes('TİCARİ') || text.includes('TICARI')) return 'TİCARİ';
+  return null;
+}
+
 const TRI_MATERIAL_FIELDS = [
   { key: 'kartvizit', label: 'Kartvizit' },
   { key: 'branda', label: 'Branda' },
@@ -662,7 +672,7 @@ function UserFilterPanel({
             {(
               [
                 ['takim_ekip', 'Takım / Ekip', teams],
-                ['kulup_uyelikleri', 'Kulüp Üyelikleri', clubs],
+                ['kulup_uyelikleri', 'Kulüp / Luxury · Ticari', clubs],
                 ['ofis', 'Ofis', offices],
                 ['sube', 'Şube', branches],
                 ['beden', 'Beden', sizes],
@@ -1712,6 +1722,11 @@ export default function UserManagement({
                     {isNamedUserAdmin(u.tam_isim) ? (
                       <span className="ml-2 text-[11px] text-[#AEAEB2]">
                         (yetkili)
+                      </span>
+                    ) : null}
+                    {specialtyBadge(u.kulup_uyelikleri) ? (
+                      <span className="ml-2 inline-flex align-middle text-[10px] font-medium tracking-[0.08em] uppercase text-[#AEAEB2] border border-white/15 rounded-full px-2 py-0.5">
+                        {specialtyBadge(u.kulup_uyelikleri)}
                       </span>
                     ) : null}
                   </p>

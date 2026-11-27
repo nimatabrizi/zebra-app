@@ -4,6 +4,9 @@
  *  - grid|award-single  → tek danışman Ödülünüz var
  *  - grid|rank-single   → tek danışman sıralama görseli
  *  - grid|award-team    → takım Ödülünüz var şeridi
+ *
+ * Giriş görselleri (studio: giris):
+ *  - grid|giris → sabit 2 dikey + 2 yatay, her çizgi ayrı konum (%)
  */
 
 export type AlignGridKind = 'award-single' | 'rank-single' | 'award-team';
@@ -15,7 +18,23 @@ export type AlignGrid = {
   h: number;
 };
 
+/** Giriş: 2 dikey + 2 yatay çizgi, her biri yüzde konum (0–100) */
+export type GirisAlignGrid = {
+  /** Dikey çizgiler sol → sağ */
+  v: [number, number];
+  /** Yatay çizgiler üst → alt */
+  h: [number, number];
+};
+
 export const DEFAULT_ALIGN_GRID: AlignGrid = { v: 0, h: 0 };
+
+/** Varsayılan üçte bir / üçte iki hizası */
+export const DEFAULT_GIRIS_ALIGN_GRID: GirisAlignGrid = {
+  v: [33, 67],
+  h: [33, 67],
+};
+
+export const GIRIS_ALIGN_GRID_KEY = 'grid|giris';
 
 export const ALIGN_GRID_LINE_MAX = 12;
 
@@ -39,8 +58,55 @@ export function normalizeAlignGrid(raw: unknown): AlignGrid {
   return { v: clamp(obj.v), h: clamp(obj.h) };
 }
 
+function clampPercent(n: unknown, fallback: number) {
+  const value = Number(n);
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+function readLinePair(
+  raw: unknown,
+  fallback: [number, number]
+): [number, number] {
+  if (Array.isArray(raw) && raw.length >= 2) {
+    return [clampPercent(raw[0], fallback[0]), clampPercent(raw[1], fallback[1])];
+  }
+  return [...fallback];
+}
+
+/** Giriş: dört çizgi konumu bağımsız; eski ox/oy kayıtları varsayılana düşer. */
+export function normalizeGirisAlignGrid(raw: unknown): GirisAlignGrid {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      v: [...DEFAULT_GIRIS_ALIGN_GRID.v],
+      h: [...DEFAULT_GIRIS_ALIGN_GRID.h],
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+  // Eski sayısal v/h (çizgi sayısı) veya ox/oy kaydı → varsayılan konumlar
+  if (typeof obj.v === 'number' || typeof obj.h === 'number') {
+    return {
+      v: [...DEFAULT_GIRIS_ALIGN_GRID.v],
+      h: [...DEFAULT_GIRIS_ALIGN_GRID.h],
+    };
+  }
+  return {
+    v: readLinePair(obj.v, DEFAULT_GIRIS_ALIGN_GRID.v),
+    h: readLinePair(obj.h, DEFAULT_GIRIS_ALIGN_GRID.h),
+  };
+}
+
 export function sameAlignGrid(a: AlignGrid, b: AlignGrid) {
   return a.v === b.v && a.h === b.h;
+}
+
+export function sameGirisAlignGrid(a: GirisAlignGrid, b: GirisAlignGrid) {
+  return (
+    a.v[0] === b.v[0] &&
+    a.v[1] === b.v[1] &&
+    a.h[0] === b.h[0] &&
+    a.h[1] === b.h[1]
+  );
 }
 
 /** Çeyrekte veya çift kişide grid yok; takım şeridi ayrı. */

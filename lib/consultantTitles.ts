@@ -1,4 +1,4 @@
-import { toTurkishUpper } from './formatName';
+import { toTitleCaseName } from './formatName';
 
 export const DEFAULT_CONSULTANT_TITLE = 'Gayrimenkul Danışmanı';
 
@@ -25,6 +25,7 @@ function normalizeKey(value: string): string {
  * Danışman ünvanını tek noktadan normalize eder.
  * - explicitTitle doluysa onu kullanır.
  * - boşsa varsayılan danışman ünvanına döner.
+ * Title Case: Türkçe karakterleri bilen toTitleCaseName (\b\w kullanılmaz).
  */
 export function resolveConsultantTitle(
   _fullName: string | null | undefined,
@@ -34,8 +35,5 @@ export function resolveConsultantTitle(
   if (!raw) return DEFAULT_CONSULTANT_TITLE;
   const key = normalizeKey(raw);
   const mapped = TITLE_ALIASES[key] || raw;
-  return toTurkishUpper(mapped)
-    .toLocaleLowerCase('tr-TR')
-    .replace(/\b\w/g, (c) => c.toLocaleUpperCase('tr-TR'));
+  return toTitleCaseName(mapped);
 }
-

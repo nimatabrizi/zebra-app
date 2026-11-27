@@ -18,13 +18,25 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { resolveConsultantTitle } from '../lib/consultantTitles';
+import { resolveTeamAwareTitle } from '../lib/rankingTeamVisuals';
 import { resolveConsultantPhotoUrl, toStudioDisplayName } from '../lib/studioAssets';
 import { toConsultantPhotoSlug } from '../lib/formatName';
 import { canvasToBlob, rankFileSlug } from '../lib/rankingVisuals';
 import PasteListModal from './PasteListModal';
 import PeoplePicker from './PeoplePicker';
+import {
+  GirisAlignGridControls,
+  GirisAlignGridOverlay,
+} from './RankingAlignGrid';
 import { AdjustSaveActions, useUnsavedChangesGuard } from './AdjustSaveControls';
 import { useSavedAdjustments } from '../lib/visualAdjustments';
+import {
+  DEFAULT_GIRIS_ALIGN_GRID,
+  GIRIS_ALIGN_GRID_KEY,
+  normalizeGirisAlignGrid,
+  sameGirisAlignGrid,
+  type GirisAlignGrid,
+} from '../lib/rankingAlignGrid';
 import {
   DEFAULT_GIRIS_ADJUST,
   DEFAULT_GIRIS_COLOR,
@@ -42,9 +54,26 @@ import {
   type GirisRenderInfo,
 } from '../lib/girisVisuals';
 
-type Profile = GirisPerson & { key: string; name: string };
+type Specialty = 'LUXURY' | 'TİCARİ';
+
+type Profile = GirisPerson & {
+  key: string;
+  name: string;
+  specialty: Specialty | null;
+};
 
 type PersonSettings = { adjust: GirisAdjust; effects?: GirisEffects };
+
+type GirisSavedValue = PersonSettings | GirisAlignGrid;
+
+function isPersonSettings(value: unknown): value is PersonSettings {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      'adjust' in (value as Record<string, unknown>)
+  );
+}
 
 const ADJUST_STORAGE_KEY = 'zebra-giris-photo-adjust-v1';
 const DEFAULTS_STORAGE_KEY = 'zebra-giris-defaults-v1';
@@ -52,6 +81,22 @@ const PASTE_LIST_STORAGE_KEY = 'zebra-giris-paste-list-v1';
 const OFFSET_LIMIT = 1600;
 const THUMB_SCALE = 0.15;
 const PREVIEW_SCALE = 0.25;
+const SPECIALTY_ORDER: Specialty[] = ['LUXURY', 'TİCARİ'];
+
+function resolveSpecialty(
+  segment: unknown,
+  kulup: unknown
+): Specialty | null {
+  const seg = String(segment || '')
+    .trim()
+    .toLocaleUpperCase('tr-TR');
+  if (seg === 'LUXURY') return 'LUXURY';
+  if (seg === 'TİCARİ' || seg === 'TICARI') return 'TİCARİ';
+  const club = String(kulup || '').toLocaleUpperCase('tr-TR');
+  if (club.includes('LUXURY')) return 'LUXURY';
+  if (club.includes('TİCARİ') || club.includes('TICARI')) return 'TİCARİ';
+  return null;
+}
 
 function clampOffset(value: number) {
   return Math.max(-OFFSET_LIMIT, Math.min(OFFSET_LIMIT, Math.round(value)));
@@ -221,15 +266,17 @@ export default function EntryVisualsStudio({
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [titleFilter, setTitleFilter] = useState<string[]>([]);
+  const [specialtyFilter, setSpecialtyFilter] = useState<Specialty[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
 
   const [defaults, setDefaults] = useState<GirisEffects>(DEFAULT_GIRIS_EFFECTS);
   const [bleed, setBleed] = useState(false);
   const {
     saved: settings,
+    ready: settingsReady,
     save: saveSettings,
     remove: removeSettings,
-  } = useSavedAdjustments<PersonSettings>('giris', {
+  } = useSavedAdjustments<GirisSavedValue>('giris', {
     legacyStorageKey: ADJUST_STORAGE_KEY,
     canSave,
   });
@@ -240,6 +287,10 @@ export default function EntryVisualsStudio({
   const [editing, setEditing] = useState<Profile | null>(null);
   const [draftAdjust, setDraftAdjust] = useState<GirisAdjust>(DEFAULT_GIRIS_ADJUST);
   const [draftEffects, setDraftEffects] = useState<GirisEffects>(DEFAULT_GIRIS_EFFECTS);
+  const [gridDraft, setGridDraft] = useState<GirisAlignGrid>({
+    v: [...DEFAULT_GIRIS_ALIGN_GRID.v],
+    h: [...DEFAULT_GIRIS_ALIGN_GRID.h],
+  });
   const [previewInfo, setPreviewInfo] = useState<GirisRenderInfo | null>(null);
   const [previewReady, setPreviewReady] = useState(false);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -280,7 +331,9 @@ export default function EntryVisualsStudio({
         supabase.storage
           .from('consultant-photos')
           .list('', { limit: 1000, sortBy: { column: 'name', order: 'asc' } }),
-        supabase.from('profiles').select('tam_isim, unvan'),
+        supabase
+          .from('profiles')
+          .select('tam_isim, unvan, segment, kulup_uyelikleri'),
       ]);
       if (cancelled) return;
       const slugs = (files || [])
@@ -298,12 +351,21 @@ export default function EntryVisualsStudio({
           key,
           name,
           displayName: toStudioDisplayName(name),
-          title: resolveConsultantTitle(name, String(record.unvan || '')),
+          title: resolveTeamAwareTitle(
+            key,
+            resolveConsultantTitle(name, String(record.unvan || ''))
+          ),
+          specialty: resolveSpecialty(
+            record.segment,
+            record.kulup_uyelikleri
+          ),
           photoUrl: resolveConsultantPhotoUrl(name, slugs),
         });
       }
       list.sort((a, b) => a.displayName.localeCompare(b.displayName, 'tr'));
       setProfiles(list);
+      // Sayfa açılışında tüm kullanıcılar seçili gelsin
+      setSelectedKeys(list.map((person) => person.key));
       setLoading(false);
     })();
     return () => {
@@ -324,30 +386,106 @@ export default function EntryVisualsStudio({
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
   }, [profiles]);
 
+  const specialties = useMemo(() => {
+    const counts = new Map<Specialty, number>();
+    for (const p of profiles) {
+      if (!p.specialty) continue;
+      counts.set(p.specialty, (counts.get(p.specialty) || 0) + 1);
+    }
+    return SPECIALTY_ORDER.filter((key) => counts.has(key)).map(
+      (key) => [key, counts.get(key) || 0] as const
+    );
+  }, [profiles]);
+
+  const filterMatched = useMemo(
+    () =>
+      profiles.filter(
+        (p) =>
+          (!titleFilter.length || titleFilter.includes(p.title)) &&
+          (!specialtyFilter.length ||
+            (p.specialty != null && specialtyFilter.includes(p.specialty)))
+      ),
+    [profiles, titleFilter, specialtyFilter]
+  );
+
   const visible = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase('tr-TR');
-    return profiles.filter(
-      (p) =>
-        (!titleFilter.length || titleFilter.includes(p.title)) &&
-        (!needle || p.displayName.toLocaleLowerCase('tr-TR').includes(needle))
+    if (!needle) return filterMatched;
+    return filterMatched.filter((p) =>
+      p.displayName.toLocaleLowerCase('tr-TR').includes(needle)
     );
-  }, [profiles, query, titleFilter]);
+  }, [filterMatched, query]);
+
+  const selectByFilters = useCallback(
+    (nextTitles: string[], nextSpecialties: Specialty[]) => {
+      setTitleFilter(nextTitles);
+      setSpecialtyFilter(nextSpecialties);
+      const matched = profiles.filter(
+        (p) =>
+          (!nextTitles.length || nextTitles.includes(p.title)) &&
+          (!nextSpecialties.length ||
+            (p.specialty != null && nextSpecialties.includes(p.specialty)))
+      );
+      setSelectedKeys(matched.map((person) => person.key));
+    },
+    [profiles]
+  );
+
+  const toggleSpecialtyFilter = useCallback(
+    (specialty: Specialty) => {
+      const next = specialtyFilter.includes(specialty)
+        ? specialtyFilter.filter((item) => item !== specialty)
+        : [...specialtyFilter, specialty];
+      selectByFilters(titleFilter, next);
+    },
+    [specialtyFilter, titleFilter, selectByFilters]
+  );
+
+  const toggleTitleFilter = useCallback(
+    (title: string) => {
+      const next = titleFilter.includes(title)
+        ? titleFilter.filter((item) => item !== title)
+        : [...titleFilter, title];
+      selectByFilters(next, specialtyFilter);
+    },
+    [titleFilter, specialtyFilter, selectByFilters]
+  );
 
   const selected = useMemo(
     () => selectedKeys.map((key) => profiles.find((p) => p.key === key)).filter(Boolean) as Profile[],
     [selectedKeys, profiles]
   );
 
-  const adjustFor = useCallback(
-    (person: Profile) => settings[person.key]?.adjust || DEFAULT_GIRIS_ADJUST,
+  const personSettingsFor = useCallback(
+    (key: string): PersonSettings | null => {
+      const raw = settings[key];
+      return isPersonSettings(raw) ? raw : null;
+    },
     [settings]
+  );
+
+  const adjustFor = useCallback(
+    (person: Profile) =>
+      personSettingsFor(person.key)?.adjust || DEFAULT_GIRIS_ADJUST,
+    [personSettingsFor]
   );
   const effectsFor = useCallback(
     (person: Profile) => {
-      const own = settings[person.key]?.effects;
+      const own = personSettingsFor(person.key)?.effects;
       return own ? normalizeGirisEffects(own, defaults.color) : defaults;
     },
-    [settings, defaults]
+    [personSettingsFor, defaults]
+  );
+
+  const savedGrid = useMemo(() => {
+    const raw = settings[GIRIS_ALIGN_GRID_KEY];
+    if (!raw || isPersonSettings(raw)) return null;
+    return normalizeGirisAlignGrid(raw);
+  }, [settings]);
+
+  const activeGrid = savedGrid || DEFAULT_GIRIS_ALIGN_GRID;
+  const gridDirty = Boolean(
+    canSave && !sameGirisAlignGrid(gridDraft, activeGrid)
   );
 
   const thumbKey = useCallback(
@@ -449,14 +587,26 @@ export default function EntryVisualsStudio({
     setPreviewInfo(null);
     setDraftAdjust(adjustFor(person));
     setDraftEffects(effectsFor(person));
+    const grid = savedGrid || DEFAULT_GIRIS_ALIGN_GRID;
+    setGridDraft({ v: [...grid.v], h: [...grid.h] });
     setEditing(person);
   };
+
+  useEffect(() => {
+    if (!editing || !settingsReady) return;
+    const grid = savedGrid || DEFAULT_GIRIS_ALIGN_GRID;
+    setGridDraft({ v: [...grid.v], h: [...grid.h] });
+  }, [editing, settingsReady, savedGrid]);
 
   const saveDraft = async () => {
     if (!editing) return;
     const entry: PersonSettings = { adjust: draftAdjust };
     if (!sameJson(draftEffects, defaults)) entry.effects = draftEffects;
     await saveSettings(editing.key, entry);
+  };
+
+  const saveGridDraft = async () => {
+    await saveSettings(GIRIS_ALIGN_GRID_KEY, normalizeGirisAlignGrid(gridDraft));
   };
 
   const reloadPhoto = async (person: Profile) => {
@@ -612,10 +762,12 @@ export default function EntryVisualsStudio({
     setSelectedKeys((current) => (current.includes(key) ? current.filter((k) => k !== key) : [...current, key]));
 
   const selectVisible = () =>
-    setSelectedKeys((current) => Array.from(new Set([...current, ...visible.map((p) => p.key)])));
+    setSelectedKeys(visible.map((person) => person.key));
 
   const applyPastedList = (keys: string[], mode: 'add' | 'replace') =>
     setSelectedKeys((current) => (mode === 'replace' ? keys : Array.from(new Set([...current, ...keys]))));
+
+  const clearSelection = () => setSelectedKeys([]);
 
   const pageSize = girisPageSizeMm(bleed);
 
@@ -647,7 +799,9 @@ export default function EntryVisualsStudio({
           items={visible.map((person) => ({
             key: person.key,
             label: person.displayName,
-            meta: person.title,
+            meta: person.specialty
+              ? `${person.title} · ${person.specialty}`
+              : person.title,
             missingPhoto: !person.photoUrl,
           }))}
           selectedItems={selected.map((person) => ({
@@ -658,32 +812,64 @@ export default function EntryVisualsStudio({
           query={query}
           onQueryChange={setQuery}
           onToggle={toggle}
-          onClear={() => setSelectedKeys([])}
+          onClear={clearSelection}
           onSelectVisible={selectVisible}
           searchPlaceholder="Kullanıcı ara"
           emptyResultsText="Eşleşen kullanıcı yok."
           loading={loading}
-          filtered={titleFilter.length > 0}
+          filtered={
+            titleFilter.length > 0 ||
+            specialtyFilter.length > 0 ||
+            Boolean(query.trim())
+          }
           toolbar={
-            titles.length > 1 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {titles.map(([title, count]) => {
-                  const active = titleFilter.includes(title);
-                  return (
-                    <button
-                      key={title}
-                      type="button"
-                      onClick={() =>
-                        setTitleFilter((current) =>
-                          current.includes(title) ? current.filter((t) => t !== title) : [...current, title]
-                        )
-                      }
-                      className={`z-chip ${active ? '!border-transparent !bg-[var(--z-inverse)] !text-[var(--z-inverse-fg)]' : ''}`}
-                    >
-                      {title} <span className="opacity-60">{count}</span>
-                    </button>
-                  );
-                })}
+            titles.length > 1 || specialties.length > 0 ? (
+              <div className="space-y-2.5">
+                {specialties.length ? (
+                  <div>
+                    <p className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--z-muted)]">
+                      Segment
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {specialties.map(([specialty, count]) => {
+                        const active = specialtyFilter.includes(specialty);
+                        return (
+                          <button
+                            key={specialty}
+                            type="button"
+                            onClick={() => toggleSpecialtyFilter(specialty)}
+                            className={`z-chip ${active ? '!border-transparent !bg-[var(--z-inverse)] !text-[var(--z-inverse-fg)]' : ''}`}
+                          >
+                            {specialty}{' '}
+                            <span className="opacity-60">{count}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+                {titles.length > 1 ? (
+                  <div>
+                    <p className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--z-muted)]">
+                      Unvan
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {titles.map(([title, count]) => {
+                        const active = titleFilter.includes(title);
+                        return (
+                          <button
+                            key={title}
+                            type="button"
+                            onClick={() => toggleTitleFilter(title)}
+                            className={`z-chip ${active ? '!border-transparent !bg-[var(--z-inverse)] !text-[var(--z-inverse-fg)]' : ''}`}
+                          >
+                            {title} <span className="opacity-60">{count}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
               </div>
             ) : null
           }
@@ -909,6 +1095,7 @@ export default function EntryVisualsStudio({
                     className="h-full w-full"
                     aria-label={editing.displayName}
                   />
+                  <GirisAlignGridOverlay grid={gridDraft} />
                   {!previewReady ? (
                     <div className="absolute inset-0 flex items-center justify-center">
                       <Loader2 className="h-6 w-6 animate-spin text-[var(--z-muted)]" />
@@ -936,12 +1123,31 @@ export default function EntryVisualsStudio({
                   ) : null}
 
                   <p className="mt-4 text-[12px] leading-relaxed text-[var(--z-muted)]">
-                    Fotoğrafı önizlemede sürükleyerek kaydırın. Kaydedilen ayarlar bu kişinin görselinde hep kullanılır.
+                    Fotoğrafı önizlemede sürükleyerek kaydırın. Grid çizgileri yüz oranını eşitlemek içindir;
+                    bir kez kaydedilince tüm giriş görsellerinde aynı kalır. PNG/PDF’ye çizilmez.
                   </p>
 
                   <Slider label="Boyut" value={draftAdjust.scale} min={0.6} max={1.6} step={0.01} format={(v) => `%${Math.round(v * 100)}`} onChange={(v) => setDraftAdjust((c) => ({ ...c, scale: v }))} />
                   <Slider label="Yatay" value={draftAdjust.dx} min={-OFFSET_LIMIT} max={OFFSET_LIMIT} step={1} format={(v) => `${v}px`} onChange={(v) => setDraftAdjust((c) => ({ ...c, dx: v }))} />
                   <Slider label="Dikey" value={draftAdjust.dy} min={-OFFSET_LIMIT} max={OFFSET_LIMIT} step={1} format={(v) => `${v}px`} onChange={(v) => setDraftAdjust((c) => ({ ...c, dy: v }))} />
+
+                  <GirisAlignGridControls
+                    grid={gridDraft}
+                    canSave={canSave}
+                    dirty={gridDirty}
+                    hasSaved={Boolean(savedGrid)}
+                    caption="4 çizgi ayrı · tüm giriş görsellerinde ortak · sistem kaydı"
+                    onChange={(next) =>
+                      setGridDraft(normalizeGirisAlignGrid(next))
+                    }
+                    onSave={() => void saveGridDraft()}
+                    onReset={() =>
+                      setGridDraft({
+                        v: [...DEFAULT_GIRIS_ALIGN_GRID.v],
+                        h: [...DEFAULT_GIRIS_ALIGN_GRID.h],
+                      })
+                    }
+                  />
 
                   <EffectsControls value={draftEffects} onChange={setDraftEffects} />
                   <button
@@ -976,7 +1182,7 @@ export default function EntryVisualsStudio({
                     <AdjustSaveActions
                       canSave={canSave}
                       dirty={dirty}
-                      hasSaved={Boolean(settings[editing.key])}
+                      hasSaved={Boolean(personSettingsFor(editing.key))}
                       onSave={saveDraft}
                       onResetScreen={() => {
                         setDraftAdjust(DEFAULT_GIRIS_ADJUST);

@@ -2,7 +2,7 @@ export const PROFILE_DETAIL_FIELDS = [
   { key: 'takim_ekip', label: 'Takım / Ekip', type: 'text', group: 'Kurumsal' },
   {
     key: 'kulup_uyelikleri',
-    label: 'Kulüp Üyelikleri',
+    label: 'Kulüp / Luxury · Ticari',
     type: 'text',
     group: 'Kurumsal',
   },

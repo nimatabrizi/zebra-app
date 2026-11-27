@@ -291,26 +291,34 @@ export default function PeoplePicker({
             Bitti
           </button>
         </div>
-        <div className="space-y-3 border-b border-[var(--z-border)] px-4 pb-3">
+        <div className="shrink-0 space-y-3 border-b border-[var(--z-border)] px-4 pb-3">
           {searchField}
-          {toolbar}
+          {toolbar ? (
+            <div className="max-h-36 overflow-y-auto overscroll-contain">{toolbar}</div>
+          ) : null}
           {actionsRow}
         </div>
-        {list}
+        <div className="flex min-h-[14rem] min-w-0 flex-1 flex-col overflow-hidden">
+          {list}
+        </div>
         <div className="pb-[env(safe-area-inset-bottom)]" />
       </div>
     </div>
   );
 
   const desktopPanel = (
-    <div className="absolute inset-x-0 top-full z-40 mt-2 flex max-h-[min(30rem,70vh)] flex-col overflow-hidden rounded-2xl border border-[var(--z-border)] bg-[var(--z-surface)] shadow-[var(--z-shadow-float)]">
-      <div className="space-y-3 border-b border-[var(--z-border)] p-3">
+    <div className="absolute inset-x-0 top-full z-40 mt-2 flex max-h-[min(36rem,78vh)] flex-col overflow-hidden rounded-2xl border border-[var(--z-border)] bg-[var(--z-surface)] shadow-[var(--z-shadow-float)]">
+      <div className="shrink-0 space-y-3 border-b border-[var(--z-border)] p-3">
         {searchField}
-        {toolbar}
+        {toolbar ? (
+          <div className="max-h-36 overflow-y-auto overscroll-contain">{toolbar}</div>
+        ) : null}
         {actionsRow}
       </div>
-      {list}
-      <div className="border-t border-[var(--z-border)] p-3">
+      <div className="flex min-h-[14rem] min-w-0 flex-1 flex-col overflow-hidden">
+        {list}
+      </div>
+      <div className="shrink-0 border-t border-[var(--z-border)] p-3">
         <button type="button" onClick={() => setOpen(false)} className="z-btn-primary w-full py-2.5 text-[14px]">
           Tamam{selectedItems.length ? ` (${selectedItems.length})` : ''}
         </button>

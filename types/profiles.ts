@@ -10,6 +10,8 @@ export interface Profile {
   unvan: string | null;
   takim_ekip: string | null;
   kulup_uyelikleri: string | null;
+  /** Optional after 20261127_profiles_segment.sql */
+  segment?: string | null;
   dogum_gunu: string | null;
   beden: string | null;
   ise_giris_tarihi: string | null;
@@ -34,6 +36,7 @@ export type ProfileInsert = {
   unvan?: string | null;
   takim_ekip?: string | null;
   kulup_uyelikleri?: string | null;
+  segment?: string | null;
   dogum_gunu?: string | null;
   beden?: string | null;
   ise_giris_tarihi?: string | null;

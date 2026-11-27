@@ -102,6 +102,16 @@ function cleanText(value: unknown): string | null {
   return text;
 }
 
+/** Excel LUXURY/TİCARİ → kanonik segment */
+function normalizeSegment(value: unknown): string | null {
+  const text = cleanText(value);
+  if (!text) return null;
+  const key = normalizeTurkish(text).replace(/\s+/g, '');
+  if (key === 'luxury') return 'LUXURY';
+  if (key === 'ticari') return 'TİCARİ';
+  return null;
+}
+
 function validDate(year: number, month: number, day: number): string | null {
   const date = new Date(Date.UTC(year, month - 1, day));
   if (
@@ -266,6 +276,21 @@ function prepareWorkbookRows(
           if (date) patch[dbColumn] = date;
         } else {
           patch[dbColumn] = cleanText(row[excelColumn]);
+        }
+      }
+
+      // LUXURY/TİCARİ → kulup_uyelikleri (segment kolonu migration sonrası taşınır)
+      const specialty = normalizeSegment(
+        row['luxury ticari'] ?? row.segment ?? row['luxury/ticari']
+      );
+      if (specialty) {
+        const existingClub = cleanText(patch.kulup_uyelikleri);
+        if (!existingClub) {
+          patch.kulup_uyelikleri = specialty;
+        } else if (
+          !existingClub.toLocaleUpperCase('tr-TR').includes(specialty)
+        ) {
+          patch.kulup_uyelikleri = `${existingClub} · ${specialty}`;
         }
       }
 
