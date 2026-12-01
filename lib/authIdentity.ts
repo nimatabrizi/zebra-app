@@ -236,13 +236,33 @@ export function isNimaTabrizi(
 /** İşlem Kapatma menüsü — yalnızca Bektaş Önal ve Çiğdem Yurtman */
 const ISLEM_KAPATMA_NAMES = ['bektas onal', 'cigdem yurtman'] as const;
 
+/**
+ * Allowlist adı, profil isminde geçiyor mu?
+ * - Tam eşleşme / önek: "Bektaş Önal", "Bektaş Önal Batı"
+ * - Orta ad / ters sıra: "Bektaş Ali Önal", "Önal Bektaş"
+ * Tüm allowlist kelimeleri profil token'larında bütün kelime olarak bulunmalı.
+ */
+function personKeyMatchesAllowlist(
+  normalized: string,
+  allowlistName: string
+): boolean {
+  if (!normalized) return false;
+  if (normalized === allowlistName || normalized.startsWith(`${allowlistName} `)) {
+    return true;
+  }
+  const required = allowlistName.split(' ').filter(Boolean);
+  if (required.length === 0) return false;
+  const tokens = new Set(normalized.split(' ').filter(Boolean));
+  return required.every((token) => tokens.has(token));
+}
+
 export function canSeeIslemKapatma(
   fullName: string | null | undefined
 ): boolean {
   if (!fullName || typeof fullName !== 'string') return false;
   const normalized = normalizePersonKey(fullName);
-  return ISLEM_KAPATMA_NAMES.some(
-    (name) => normalized === name || normalized.startsWith(`${name} `)
+  return ISLEM_KAPATMA_NAMES.some((name) =>
+    personKeyMatchesAllowlist(normalized, name)
   );
 }
 
@@ -257,14 +277,19 @@ function normalizePersonKey(fullName: string): string {
   return fullName
     .normalize('NFC')
     .trim()
+    // NBSP / ince boşluklar → normal boşluk
+    .replace(/[\u00A0\u2000-\u200B\u202F\u205F\u3000]/g, ' ')
     .toLocaleLowerCase('tr-TR')
-    .replace(/\s+/g, ' ')
     .replace(/ğ/g, 'g')
     .replace(/ü/g, 'u')
     .replace(/ş/g, 's')
     .replace(/ı/g, 'i')
     .replace(/ö/g, 'o')
-    .replace(/ç/g, 'c');
+    .replace(/ç/g, 'c')
+    // Noktalama / tire → boşluk (Bektaş-Önal)
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /** İsimle kilitli hesap (silinemez) — Nima, Cansu Koç, Elizaveta */
