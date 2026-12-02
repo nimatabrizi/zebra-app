@@ -18,7 +18,11 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { resolveConsultantTitle } from '../lib/consultantTitles';
-import { matchTeamDef, resolveTeamAwareTitle } from '../lib/rankingTeamVisuals';
+import {
+  matchTeamDef,
+  resolveTeamAwareTitle,
+  TEAM_LEADER_TITLE,
+} from '../lib/rankingTeamVisuals';
 import { resolveConsultantPhotoUrl, toStudioDisplayName } from '../lib/studioAssets';
 import { toConsultantPhotoSlug } from '../lib/formatName';
 import { canvasToBlob, rankFileSlug } from '../lib/rankingVisuals';
@@ -45,6 +49,7 @@ import {
   DEFAULT_GIRIS_OFFICE_LOGO,
   DEFAULT_GIRIS_TEAM_LOGO,
   GIRIS_LOGO_KEYS,
+  girisOfficeLogoKey,
   girisTeamLogoKey,
   isColorAdjustActive,
   normalizeGirisBadgeLogo,
@@ -124,27 +129,26 @@ function logoSlotsFor(person: Profile): LogoSlot[] {
       fallback: DEFAULT_GIRIS_GLOBAL_LOGO,
     });
   }
-  if (person.specialty === 'LUXURY') {
+  const withTeam = Boolean(person.teamId && person.teamLogoUrl);
+  if (person.specialty) {
+    const isLuxury = person.specialty === 'LUXURY';
     slots.push({
-      key: GIRIS_LOGO_KEYS.officeLuxury,
-      label: 'Ofis Luxury',
-      caption: 'Sağ · ofis luxury üyelerinde ortak',
+      key: girisOfficeLogoKey(person.specialty, withTeam),
+      label: isLuxury ? 'Ofis Luxury' : 'Ofis Ticari',
+      caption: withTeam
+        ? 'Sağ · takım logosu altındayken · bu ofis üyelerinde ortak'
+        : 'Sağ · takım logosu yokken · bu ofis üyelerinde ortak',
       fallback: DEFAULT_GIRIS_OFFICE_LOGO,
     });
   }
-  if (person.specialty === 'TİCARİ') {
+  if (withTeam && person.teamId) {
+    const withOffice = Boolean(person.specialty);
     slots.push({
-      key: GIRIS_LOGO_KEYS.officeTicari,
-      label: 'Ofis Ticari',
-      caption: 'Sağ · ofis ticari üyelerinde ortak',
-      fallback: DEFAULT_GIRIS_OFFICE_LOGO,
-    });
-  }
-  if (person.teamId && person.teamLogoUrl) {
-    slots.push({
-      key: girisTeamLogoKey(person.teamId),
+      key: girisTeamLogoKey(person.teamId, withOffice),
       label: person.teamName || 'Takım',
-      caption: 'Ofis logosunun altı · bu takımın tüm üyelerinde ortak',
+      caption: withOffice
+        ? 'Ofis logosunun altı · iki logo varken · bu takımın tüm üyelerinde ortak'
+        : 'Tek başına takım logosu · bu takımın tüm üyelerinde ortak',
       fallback: DEFAULT_GIRIS_TEAM_LOGO,
     });
   }
@@ -184,6 +188,25 @@ function resolveSpecialty(
   if (club.includes('LUXURY')) return 'LUXURY';
   if (club.includes('TİCARİ') || club.includes('TICARI')) return 'TİCARİ';
   return null;
+}
+
+const TITLE_GROUP_ORDER = ['Personel', 'Danışmanlar'] as const;
+type TitleGroup = (typeof TITLE_GROUP_ORDER)[number];
+
+/** Unvanı iki gruba ayırır. Danışmanlar: danışman unvanları + takım liderleri. */
+function resolveTitleGroup(title: string): TitleGroup | null {
+  const key = title.normalize('NFC').trim().toLocaleLowerCase('tr-TR');
+  if (key === 'personel') return 'Personel';
+  if (key.includes('danışman') || key === TEAM_LEADER_TITLE.toLocaleLowerCase('tr-TR')) {
+    return 'Danışmanlar';
+  }
+  return null;
+}
+
+function matchesTitleFilter(title: string, groups: string[]) {
+  if (!groups.length) return true;
+  const group = resolveTitleGroup(title);
+  return group != null && groups.includes(group);
 }
 
 function clampOffset(value: number) {
@@ -477,9 +500,15 @@ export default function EntryVisualsStudio({
   );
 
   const titles = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const p of profiles) counts.set(p.title, (counts.get(p.title) || 0) + 1);
-    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+    const counts = new Map<TitleGroup, number>();
+    for (const p of profiles) {
+      const group = resolveTitleGroup(p.title);
+      if (!group) continue;
+      counts.set(group, (counts.get(group) || 0) + 1);
+    }
+    return TITLE_GROUP_ORDER.filter((group) => counts.has(group)).map(
+      (group) => [group, counts.get(group) || 0] as const
+    );
   }, [profiles]);
 
   const specialties = useMemo(() => {
@@ -497,7 +526,7 @@ export default function EntryVisualsStudio({
     () =>
       profiles.filter(
         (p) =>
-          (!titleFilter.length || titleFilter.includes(p.title)) &&
+          matchesTitleFilter(p.title, titleFilter) &&
           (!specialtyFilter.length ||
             (p.specialty != null && specialtyFilter.includes(p.specialty)))
       ),
@@ -518,7 +547,7 @@ export default function EntryVisualsStudio({
       setSpecialtyFilter(nextSpecialties);
       const matched = profiles.filter(
         (p) =>
-          (!nextTitles.length || nextTitles.includes(p.title)) &&
+          matchesTitleFilter(p.title, nextTitles) &&
           (!nextSpecialties.length ||
             (p.specialty != null && nextSpecialties.includes(p.specialty)))
       );
@@ -617,8 +646,21 @@ export default function EntryVisualsStudio({
         DEFAULT_GIRIS_OFFICE_LOGO,
         drafts
       ),
+      officeLuxuryWithTeam: layoutForKey(
+        GIRIS_LOGO_KEYS.officeLuxuryWithTeam,
+        DEFAULT_GIRIS_OFFICE_LOGO,
+        drafts
+      ),
+      officeTicariWithTeam: layoutForKey(
+        GIRIS_LOGO_KEYS.officeTicariWithTeam,
+        DEFAULT_GIRIS_OFFICE_LOGO,
+        drafts
+      ),
       team: person.teamId
         ? layoutForKey(girisTeamLogoKey(person.teamId), DEFAULT_GIRIS_TEAM_LOGO, drafts)
+        : { ...DEFAULT_GIRIS_TEAM_LOGO },
+      teamWithOffice: person.teamId
+        ? layoutForKey(girisTeamLogoKey(person.teamId, true), DEFAULT_GIRIS_TEAM_LOGO, drafts)
         : { ...DEFAULT_GIRIS_TEAM_LOGO },
     }),
     [layoutForKey]
@@ -1062,7 +1104,7 @@ export default function EntryVisualsStudio({
                 {titles.length > 1 ? (
                   <div>
                     <p className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--z-muted)]">
-                      Unvan
+                      Grup
                     </p>
                     <div className="flex flex-wrap gap-1.5">
                       {titles.map(([title, count]) => {

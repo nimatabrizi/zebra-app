@@ -78,12 +78,28 @@ export const GIRIS_BADGE_LOGO_KEY = 'logo|giris';
 export const GIRIS_LOGO_KEYS = {
   globalLuxury: 'logo|giris|global-luxury',
   globalCommercial: 'logo|giris|global-commercial',
+  /** Takımsız ofis logosu. */
   officeLuxury: 'logo|giris|office-luxury',
   officeTicari: 'logo|giris|office-ticari',
+  /** Takım logosu altındayken kullanılan ofis logosu konumu. */
+  officeLuxuryWithTeam: 'logo|giris|office-luxury|with-team',
+  officeTicariWithTeam: 'logo|giris|office-ticari|with-team',
 } as const;
 
-export function girisTeamLogoKey(teamId: string): string {
-  return `logo|giris|team|${teamId}`;
+/** Ofis logosunun kayıt anahtarı: takım logosu gösterilecekse ayrı konum. */
+export function girisOfficeLogoKey(specialty: GirisSpecialty, withTeam: boolean): string {
+  if (specialty === 'LUXURY') {
+    return withTeam ? GIRIS_LOGO_KEYS.officeLuxuryWithTeam : GIRIS_LOGO_KEYS.officeLuxury;
+  }
+  return withTeam ? GIRIS_LOGO_KEYS.officeTicariWithTeam : GIRIS_LOGO_KEYS.officeTicari;
+}
+
+/**
+ * Takım logosunun kayıt anahtarı. Ofis logosu da gösteriliyorsa (iki logo)
+ * tek başına durduğu konumdan ayrı bir konum kullanılır.
+ */
+export function girisTeamLogoKey(teamId: string, withOffice = false): string {
+  return withOffice ? `logo|giris|team|${teamId}|with-office` : `logo|giris|team|${teamId}`;
 }
 
 const GLOBAL_LUXURY_NAMES = ['filiz senol', 'melek binoglu', 'nurcan guler'] as const;
@@ -467,7 +483,12 @@ export type GirisLogoLayouts = {
   globalCommercial: GirisBadgeLogo;
   officeLuxury: GirisBadgeLogo;
   officeTicari: GirisBadgeLogo;
+  officeLuxuryWithTeam: GirisBadgeLogo;
+  officeTicariWithTeam: GirisBadgeLogo;
+  /** Takım logosu tek başınayken. */
   team: GirisBadgeLogo;
+  /** Takım logosu ofis logosuyla birlikteyken. */
+  teamWithOffice: GirisBadgeLogo;
 };
 
 export type GirisRenderInfo = {
@@ -803,7 +824,16 @@ function layoutsFromOptions(options: GirisRenderOptions): GirisLogoLayouts {
     ),
     officeLuxury: normalizeGirisBadgeLogo(raw.officeLuxury, DEFAULT_GIRIS_OFFICE_LOGO),
     officeTicari: normalizeGirisBadgeLogo(raw.officeTicari, DEFAULT_GIRIS_OFFICE_LOGO),
+    officeLuxuryWithTeam: normalizeGirisBadgeLogo(
+      raw.officeLuxuryWithTeam,
+      DEFAULT_GIRIS_OFFICE_LOGO
+    ),
+    officeTicariWithTeam: normalizeGirisBadgeLogo(
+      raw.officeTicariWithTeam,
+      DEFAULT_GIRIS_OFFICE_LOGO
+    ),
     team: normalizeGirisBadgeLogo(raw.team, DEFAULT_GIRIS_TEAM_LOGO),
+    teamWithOffice: normalizeGirisBadgeLogo(raw.teamWithOffice, DEFAULT_GIRIS_TEAM_LOGO),
   };
 }
 
@@ -873,14 +903,21 @@ export async function renderGirisVisual(
     );
   }
   if (officeLogo) {
-    drawPlacedLogo(
-      ctx,
-      officeLogo,
-      person.specialty === 'TİCARİ' ? layouts.officeTicari : layouts.officeLuxury
-    );
+    // Editör ile aynı karar: takım logosu tanımlıysa ofis "takım altında" konumunu kullanır.
+    const withTeam = Boolean(person.teamLogoUrl);
+    const officeLayout =
+      person.specialty === 'TİCARİ'
+        ? withTeam
+          ? layouts.officeTicariWithTeam
+          : layouts.officeTicari
+        : withTeam
+          ? layouts.officeLuxuryWithTeam
+          : layouts.officeLuxury;
+    drawPlacedLogo(ctx, officeLogo, officeLayout);
   }
   if (teamLogo) {
-    drawPlacedLogo(ctx, teamLogo, layouts.team);
+    // Editör ile aynı karar: ofis logosu da varsa "iki logo" konumu.
+    drawPlacedLogo(ctx, teamLogo, person.specialty ? layouts.teamWithOffice : layouts.team);
   }
   if (logo) {
     const h = (logo.naturalHeight / logo.naturalWidth) * GIRIS_LOGO.width;
