@@ -33,29 +33,103 @@ export const GIRIS_LOGO = {
 
 export type GirisSpecialty = 'LUXURY' | 'TİCARİ';
 
-/** Üst köşe segment logosu (LUXURY / TİCARİ) — ortak konum/boyut */
+export type GirisGlobalMark = 'luxury' | 'commercial';
+
+/** Bir logo türünün konumu. Her tür ayrı kaydedilir. */
 export type GirisBadgeLogo = {
   x: number;
   y: number;
   width: number;
 };
 
-export const GIRIS_BADGE_LOGO_URLS: Record<GirisSpecialty, string> = {
-  LUXURY: '/templates/giris/luxury.png',
-  TİCARİ: '/templates/giris/commercial.png',
+/** Sol: CB Global Luxury (zaten beyaz; yeniden boyanmaz). */
+export const GIRIS_GLOBAL_LUXURY_URL = '/templates/giris/luxury.png';
+/** Sol: CB Commercial Global. */
+export const GIRIS_GLOBAL_COMMERCIAL_URL = '/templates/giris/commercial-global.png';
+/** Sağ: ofis luxury. */
+export const GIRIS_OFFICE_LUXURY_URL = '/templates/giris/office-luxury.png';
+/** Sağ: ofis ticari. */
+export const GIRIS_OFFICE_TICARI_URL = '/templates/giris/office-ticari.png?v=commercial-beyaz';
+
+/** Sol üst varsayılanı */
+export const DEFAULT_GIRIS_GLOBAL_LOGO: GirisBadgeLogo = {
+  x: 140,
+  y: 150,
+  width: 460,
 };
 
-/** Sağ üst köşe varsayılanı (A4 300 DPI) */
-export const DEFAULT_GIRIS_BADGE_LOGO: GirisBadgeLogo = {
-  x: 1880,
-  y: 140,
-  width: 420,
+/** Sağ üst varsayılanı — geniş ofis wordmark */
+export const DEFAULT_GIRIS_OFFICE_LOGO: GirisBadgeLogo = {
+  x: 1280,
+  y: 150,
+  width: 1040,
 };
 
+/** Ofis logosunun altı — takım logosu */
+export const DEFAULT_GIRIS_TEAM_LOGO: GirisBadgeLogo = {
+  x: 1560,
+  y: 560,
+  width: 720,
+};
+
+/** Eski tek rozet anahtarı. Yeni kayıtlar tür bazlı anahtar kullanır. */
 export const GIRIS_BADGE_LOGO_KEY = 'logo|giris';
 
-export function normalizeGirisBadgeLogo(raw: unknown): GirisBadgeLogo {
-  const fallback = DEFAULT_GIRIS_BADGE_LOGO;
+export const GIRIS_LOGO_KEYS = {
+  globalLuxury: 'logo|giris|global-luxury',
+  globalCommercial: 'logo|giris|global-commercial',
+  officeLuxury: 'logo|giris|office-luxury',
+  officeTicari: 'logo|giris|office-ticari',
+} as const;
+
+export function girisTeamLogoKey(teamId: string): string {
+  return `logo|giris|team|${teamId}`;
+}
+
+const GLOBAL_LUXURY_NAMES = ['filiz senol', 'melek binoglu', 'nurcan guler'] as const;
+const GLOBAL_COMMERCIAL_NAMES = ['bahtiyar cilli'] as const;
+
+function personTokens(fullName: string): Set<string> {
+  const normalized = fullName
+    .normalize('NFC')
+    .trim()
+    .replace(/[\u00A0\u2000-\u200B\u202F\u205F\u3000]/g, ' ')
+    .toLocaleLowerCase('tr-TR')
+    .replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u')
+    .replace(/ş/g, 's')
+    .replace(/ı/g, 'i')
+    .replace(/ö/g, 'o')
+    .replace(/ç/g, 'c')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return new Set(normalized.split(' ').filter(Boolean));
+}
+
+function nameHasAllTokens(fullName: string, phrase: string): boolean {
+  const tokens = personTokens(fullName);
+  return phrase.split(' ').every((token) => tokens.has(token));
+}
+
+/** Sol global rozet: yalnızca belirtilen kişiler. */
+export function resolveGirisGlobalMark(
+  fullName: string | null | undefined
+): GirisGlobalMark | null {
+  if (!fullName) return null;
+  if (GLOBAL_LUXURY_NAMES.some((name) => nameHasAllTokens(fullName, name))) {
+    return 'luxury';
+  }
+  if (GLOBAL_COMMERCIAL_NAMES.some((name) => nameHasAllTokens(fullName, name))) {
+    return 'commercial';
+  }
+  return null;
+}
+
+export function normalizeGirisBadgeLogo(
+  raw: unknown,
+  fallback: GirisBadgeLogo = DEFAULT_GIRIS_OFFICE_LOGO
+): GirisBadgeLogo {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ...fallback };
   }
@@ -68,7 +142,7 @@ export function normalizeGirisBadgeLogo(raw: unknown): GirisBadgeLogo {
   return {
     x: clamp(obj.x, -400, GIRIS_CANVAS.width + 200, fallback.x),
     y: clamp(obj.y, -400, GIRIS_CANVAS.height + 200, fallback.y),
-    width: clamp(obj.width, 80, 1200, fallback.width),
+    width: clamp(obj.width, 80, 1800, fallback.width),
   };
 }
 
@@ -380,7 +454,20 @@ export type GirisPerson = {
   displayName: string;
   title: string;
   photoUrl: string | null;
+  /** Ofis luxury / ticari — sağ logo. */
   specialty?: GirisSpecialty | null;
+  /** Sol CB global rozeti. Yalnızca izinli isimler. */
+  globalMark?: GirisGlobalMark | null;
+  /** Takım logosu (sağda, ofis logosunun altında). */
+  teamLogoUrl?: string | null;
+};
+
+export type GirisLogoLayouts = {
+  globalLuxury: GirisBadgeLogo;
+  globalCommercial: GirisBadgeLogo;
+  officeLuxury: GirisBadgeLogo;
+  officeTicari: GirisBadgeLogo;
+  team: GirisBadgeLogo;
 };
 
 export type GirisRenderInfo = {
@@ -643,9 +730,82 @@ export type GirisRenderOptions = {
   /** Çıktı ölçeği (1 = 2480×3508). Önizlemeler için küçültülür. */
   scale?: number;
   bleed?: boolean;
-  /** Üst köşe segment logosu yerleşimi (ortak sistem kaydı). */
-  badgeLogo?: GirisBadgeLogo;
+  /** Logo türlerinin ayrı yerleşimleri. */
+  layouts?: Partial<GirisLogoLayouts>;
 };
+
+const preparedLogoCache = new Map<string, HTMLCanvasElement>();
+
+/**
+ * Siyah zemini şeffaflaştırır. forceWhite ise kalan pikselleri beyaza çevirir.
+ * Global Luxury bu adımdan geçmez.
+ */
+function prepareLogo(
+  img: HTMLImageElement,
+  cacheKey: string,
+  forceWhite: boolean
+): HTMLCanvasElement {
+  const cached = preparedLogoCache.get(cacheKey);
+  if (cached) return cached;
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return canvas;
+  ctx.drawImage(img, 0, 0);
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const px = image.data;
+  for (let i = 0; i < px.length; i += 4) {
+    const r = px[i] ?? 0;
+    const g = px[i + 1] ?? 0;
+    const b = px[i + 2] ?? 0;
+    if (r < 32 && g < 32 && b < 32) {
+      px[i + 3] = 0;
+      continue;
+    }
+    if (forceWhite) {
+      px[i] = 255;
+      px[i + 1] = 255;
+      px[i + 2] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  preparedLogoCache.set(cacheKey, canvas);
+  return canvas;
+}
+
+async function loadPreparedLogo(
+  url: string | null | undefined,
+  forceWhite: boolean
+): Promise<HTMLCanvasElement | null> {
+  if (!url) return null;
+  const img = await loadRankImage(url);
+  if (!img) return null;
+  return prepareLogo(img, `${forceWhite ? 'w' : 'raw'}|${url}`, forceWhite);
+}
+
+function drawPlacedLogo(
+  ctx: CanvasRenderingContext2D,
+  source: HTMLCanvasElement,
+  layout: GirisBadgeLogo
+) {
+  const height = (source.height / Math.max(1, source.width)) * layout.width;
+  ctx.drawImage(source, layout.x, layout.y, layout.width, height);
+}
+
+function layoutsFromOptions(options: GirisRenderOptions): GirisLogoLayouts {
+  const raw = options.layouts || {};
+  return {
+    globalLuxury: normalizeGirisBadgeLogo(raw.globalLuxury, DEFAULT_GIRIS_GLOBAL_LOGO),
+    globalCommercial: normalizeGirisBadgeLogo(
+      raw.globalCommercial,
+      DEFAULT_GIRIS_GLOBAL_LOGO
+    ),
+    officeLuxury: normalizeGirisBadgeLogo(raw.officeLuxury, DEFAULT_GIRIS_OFFICE_LOGO),
+    officeTicari: normalizeGirisBadgeLogo(raw.officeTicari, DEFAULT_GIRIS_OFFICE_LOGO),
+    team: normalizeGirisBadgeLogo(raw.team, DEFAULT_GIRIS_TEAM_LOGO),
+  };
+}
 
 export async function renderGirisVisual(
   person: GirisPerson,
@@ -655,17 +815,26 @@ export async function renderGirisVisual(
 ): Promise<{ canvas: HTMLCanvasElement; info: GirisRenderInfo }> {
   const k = options.scale ?? 1;
   const bleed = options.bleed ? GIRIS_BLEED_PX : 0;
-  const badgeLayout = normalizeGirisBadgeLogo(
-    options.badgeLogo || DEFAULT_GIRIS_BADGE_LOGO
-  );
-  const badgeUrl = person.specialty
-    ? GIRIS_BADGE_LOGO_URLS[person.specialty]
-    : null;
+  const layouts = layoutsFromOptions(options);
+  const officeUrl =
+    person.specialty === 'LUXURY'
+      ? GIRIS_OFFICE_LUXURY_URL
+      : person.specialty === 'TİCARİ'
+        ? GIRIS_OFFICE_TICARI_URL
+        : null;
+  const globalUrl =
+    person.globalMark === 'luxury'
+      ? GIRIS_GLOBAL_LUXURY_URL
+      : person.globalMark === 'commercial'
+        ? GIRIS_GLOBAL_COMMERCIAL_URL
+        : null;
   await loadGirisFonts();
-  const [photo, logo, badge] = await Promise.all([
+  const [photo, logo, globalLogo, officeLogo, teamLogo] = await Promise.all([
     loadGirisPhoto(person.photoUrl),
     loadRankImage(GIRIS_LOGO.url),
-    badgeUrl ? loadRankImage(badgeUrl) : Promise.resolve(null),
+    loadPreparedLogo(globalUrl, person.globalMark !== 'luxury'),
+    loadPreparedLogo(officeUrl, true),
+    loadPreparedLogo(person.teamLogoUrl, true),
   ]);
 
   const canvas = document.createElement('canvas');
@@ -696,10 +865,22 @@ export async function renderGirisVisual(
   ctx.save();
   ctx.scale(k, k);
   ctx.translate(bleed, bleed);
-  if (badge) {
-    const h =
-      (badge.naturalHeight / badge.naturalWidth) * badgeLayout.width;
-    ctx.drawImage(badge, badgeLayout.x, badgeLayout.y, badgeLayout.width, h);
+  if (globalLogo) {
+    drawPlacedLogo(
+      ctx,
+      globalLogo,
+      person.globalMark === 'commercial' ? layouts.globalCommercial : layouts.globalLuxury
+    );
+  }
+  if (officeLogo) {
+    drawPlacedLogo(
+      ctx,
+      officeLogo,
+      person.specialty === 'TİCARİ' ? layouts.officeTicari : layouts.officeLuxury
+    );
+  }
+  if (teamLogo) {
+    drawPlacedLogo(ctx, teamLogo, layouts.team);
   }
   if (logo) {
     const h = (logo.naturalHeight / logo.naturalWidth) * GIRIS_LOGO.width;

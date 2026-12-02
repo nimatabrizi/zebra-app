@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { resolveConsultantTitle } from '../lib/consultantTitles';
-import { resolveTeamAwareTitle } from '../lib/rankingTeamVisuals';
+import { matchTeamDef, resolveTeamAwareTitle } from '../lib/rankingTeamVisuals';
 import { resolveConsultantPhotoUrl, toStudioDisplayName } from '../lib/studioAssets';
 import { toConsultantPhotoSlug } from '../lib/formatName';
 import { canvasToBlob, rankFileSlug } from '../lib/rankingVisuals';
@@ -39,13 +39,17 @@ import {
 } from '../lib/rankingAlignGrid';
 import {
   DEFAULT_GIRIS_ADJUST,
-  DEFAULT_GIRIS_BADGE_LOGO,
   DEFAULT_GIRIS_COLOR,
   DEFAULT_GIRIS_EFFECTS,
-  GIRIS_BADGE_LOGO_KEY,
+  DEFAULT_GIRIS_GLOBAL_LOGO,
+  DEFAULT_GIRIS_OFFICE_LOGO,
+  DEFAULT_GIRIS_TEAM_LOGO,
+  GIRIS_LOGO_KEYS,
+  girisTeamLogoKey,
   isColorAdjustActive,
   normalizeGirisBadgeLogo,
   normalizeGirisEffects,
+  resolveGirisGlobalMark,
   sameGirisBadgeLogo,
   GIRIS_CANVAS,
   GIRIS_DPI,
@@ -55,6 +59,8 @@ import {
   type GirisAdjust,
   type GirisBadgeLogo,
   type GirisEffects,
+  type GirisGlobalMark,
+  type GirisLogoLayouts,
   type GirisPerson,
   type GirisRenderInfo,
   type GirisSpecialty,
@@ -66,6 +72,9 @@ type Profile = GirisPerson & {
   key: string;
   name: string;
   specialty: Specialty | null;
+  globalMark: GirisGlobalMark | null;
+  teamId: string | null;
+  teamName: string | null;
 };
 
 type PersonSettings = { adjust: GirisAdjust; effects?: GirisEffects };
@@ -88,6 +97,58 @@ function isAlignGridValue(value: unknown): value is GirisAlignGrid {
       !Array.isArray(value) &&
       Array.isArray((value as GirisAlignGrid).v)
   );
+}
+
+type LogoSlot = {
+  key: string;
+  label: string;
+  caption: string;
+  fallback: GirisBadgeLogo;
+};
+
+function logoSlotsFor(person: Profile): LogoSlot[] {
+  const slots: LogoSlot[] = [];
+  if (person.globalMark === 'luxury') {
+    slots.push({
+      key: GIRIS_LOGO_KEYS.globalLuxury,
+      label: 'Luxury Global',
+      caption: 'Sol · Filiz Şenol, Melek Binoğlu ve Nurcan Güler için ortak',
+      fallback: DEFAULT_GIRIS_GLOBAL_LOGO,
+    });
+  }
+  if (person.globalMark === 'commercial') {
+    slots.push({
+      key: GIRIS_LOGO_KEYS.globalCommercial,
+      label: 'Commercial Global',
+      caption: 'Sol · Bahtiyar Çilli',
+      fallback: DEFAULT_GIRIS_GLOBAL_LOGO,
+    });
+  }
+  if (person.specialty === 'LUXURY') {
+    slots.push({
+      key: GIRIS_LOGO_KEYS.officeLuxury,
+      label: 'Ofis Luxury',
+      caption: 'Sağ · ofis luxury üyelerinde ortak',
+      fallback: DEFAULT_GIRIS_OFFICE_LOGO,
+    });
+  }
+  if (person.specialty === 'TİCARİ') {
+    slots.push({
+      key: GIRIS_LOGO_KEYS.officeTicari,
+      label: 'Ofis Ticari',
+      caption: 'Sağ · ofis ticari üyelerinde ortak',
+      fallback: DEFAULT_GIRIS_OFFICE_LOGO,
+    });
+  }
+  if (person.teamId && person.teamLogoUrl) {
+    slots.push({
+      key: girisTeamLogoKey(person.teamId),
+      label: person.teamName || 'Takım',
+      caption: 'Ofis logosunun altı · bu takımın tüm üyelerinde ortak',
+      fallback: DEFAULT_GIRIS_TEAM_LOGO,
+    });
+  }
+  return slots;
 }
 
 function isBadgeLogoValue(value: unknown): value is GirisBadgeLogo {
@@ -318,9 +379,7 @@ export default function EntryVisualsStudio({
     v: [...DEFAULT_GIRIS_ALIGN_GRID.v],
     h: [...DEFAULT_GIRIS_ALIGN_GRID.h],
   });
-  const [logoDraft, setLogoDraft] = useState<GirisBadgeLogo>({
-    ...DEFAULT_GIRIS_BADGE_LOGO,
-  });
+  const [logoDrafts, setLogoDrafts] = useState<Record<string, GirisBadgeLogo>>({});
   const [previewInfo, setPreviewInfo] = useState<GirisRenderInfo | null>(null);
   const [previewReady, setPreviewReady] = useState(false);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -363,7 +422,7 @@ export default function EntryVisualsStudio({
           .list('', { limit: 1000, sortBy: { column: 'name', order: 'asc' } }),
         supabase
           .from('profiles')
-          .select('tam_isim, unvan, segment, kulup_uyelikleri'),
+          .select('tam_isim, unvan, segment, kulup_uyelikleri, takim_ekip'),
       ]);
       if (cancelled) return;
       const slugs = (files || [])
@@ -377,6 +436,9 @@ export default function EntryVisualsStudio({
         const key = toConsultantPhotoSlug(name);
         if (!name || !key || seen.has(key)) continue;
         seen.add(key);
+        const team = matchTeamDef(
+          record.takim_ekip == null ? null : String(record.takim_ekip)
+        );
         list.push({
           key,
           name,
@@ -389,6 +451,10 @@ export default function EntryVisualsStudio({
             record.segment,
             record.kulup_uyelikleri
           ),
+          globalMark: resolveGirisGlobalMark(name),
+          teamId: team?.id || null,
+          teamName: team?.displayName || null,
+          teamLogoUrl: team?.logoUrl || null,
           photoUrl: resolveConsultantPhotoUrl(name, slugs),
         });
       }
@@ -518,15 +584,49 @@ export default function EntryVisualsStudio({
     canSave && !sameGirisAlignGrid(gridDraft, activeGrid)
   );
 
-  const savedLogo = useMemo(() => {
-    const raw = settings[GIRIS_BADGE_LOGO_KEY];
-    if (!raw || !isBadgeLogoValue(raw)) return null;
-    return normalizeGirisBadgeLogo(raw);
-  }, [settings]);
+  const layoutForKey = useCallback(
+    (key: string, fallback: GirisBadgeLogo, drafts?: Record<string, GirisBadgeLogo>) => {
+      const drafted = drafts?.[key];
+      if (drafted) return normalizeGirisBadgeLogo(drafted, fallback);
+      const raw = settings[key];
+      if (isBadgeLogoValue(raw)) return normalizeGirisBadgeLogo(raw, fallback);
+      return { ...fallback };
+    },
+    [settings]
+  );
 
-  const activeLogo = savedLogo || DEFAULT_GIRIS_BADGE_LOGO;
-  const logoDirty = Boolean(
-    canSave && !sameGirisBadgeLogo(logoDraft, activeLogo)
+  const layoutsFor = useCallback(
+    (person: Profile, drafts?: Record<string, GirisBadgeLogo>): GirisLogoLayouts => ({
+      globalLuxury: layoutForKey(
+        GIRIS_LOGO_KEYS.globalLuxury,
+        DEFAULT_GIRIS_GLOBAL_LOGO,
+        drafts
+      ),
+      globalCommercial: layoutForKey(
+        GIRIS_LOGO_KEYS.globalCommercial,
+        DEFAULT_GIRIS_GLOBAL_LOGO,
+        drafts
+      ),
+      officeLuxury: layoutForKey(
+        GIRIS_LOGO_KEYS.officeLuxury,
+        DEFAULT_GIRIS_OFFICE_LOGO,
+        drafts
+      ),
+      officeTicari: layoutForKey(
+        GIRIS_LOGO_KEYS.officeTicari,
+        DEFAULT_GIRIS_OFFICE_LOGO,
+        drafts
+      ),
+      team: person.teamId
+        ? layoutForKey(girisTeamLogoKey(person.teamId), DEFAULT_GIRIS_TEAM_LOGO, drafts)
+        : { ...DEFAULT_GIRIS_TEAM_LOGO },
+    }),
+    [layoutForKey]
+  );
+
+  const savedLayoutsKey = useCallback(
+    (person: Profile) => JSON.stringify(layoutsFor(person)),
+    [layoutsFor]
   );
 
   const thumbKey = useCallback(
@@ -536,12 +636,14 @@ export default function EntryVisualsStudio({
         person.photoUrl,
         person.title,
         person.specialty,
+        person.globalMark,
+        person.teamId,
         adjustFor(person),
         effectsFor(person),
-        activeLogo,
+        savedLayoutsKey(person),
         photoRevisions[person.key] || 0,
       ]),
-    [adjustFor, effectsFor, activeLogo, photoRevisions]
+    [adjustFor, effectsFor, savedLayoutsKey, photoRevisions]
   );
 
   useEffect(() => {
@@ -555,7 +657,7 @@ export default function EntryVisualsStudio({
         try {
           const { canvas, info } = await renderGirisVisual(person, adjustFor(person), effectsFor(person), {
             scale: THUMB_SCALE,
-            badgeLogo: activeLogo,
+            layouts: layoutsFor(person),
           });
           const blob = await new Promise<Blob>((resolve, reject) =>
             canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('thumb'))), 'image/jpeg', 0.86)
@@ -576,7 +678,7 @@ export default function EntryVisualsStudio({
     return () => {
       cancelled = true;
     };
-  }, [selected, thumbKey, adjustFor, effectsFor, activeLogo, isActive]);
+  }, [selected, thumbKey, adjustFor, effectsFor, layoutsFor, isActive]);
 
   // Sürükleme sırasında kare kaçırmamak için: çizim sürerken gelen istek
   // biriktirilir, çizim bitince en güncel ayarla bir kez daha çizilir.
@@ -584,12 +686,12 @@ export default function EntryVisualsStudio({
   const draftRef = useRef<{
     adjust: GirisAdjust;
     effects: GirisEffects;
-    badgeLogo: GirisBadgeLogo;
+    logoDrafts: Record<string, GirisBadgeLogo>;
     before: boolean;
   }>({
     adjust: DEFAULT_GIRIS_ADJUST,
     effects: DEFAULT_GIRIS_EFFECTS,
-    badgeLogo: DEFAULT_GIRIS_BADGE_LOGO,
+    logoDrafts: {},
     before: false,
   });
   const previewRenderRef = useRef({ busy: false, pending: false });
@@ -598,10 +700,10 @@ export default function EntryVisualsStudio({
     draftRef.current = {
       adjust: draftAdjust,
       effects: draftEffects,
-      badgeLogo: logoDraft,
+      logoDrafts,
       before: showBefore,
     };
-  }, [editing, draftAdjust, draftEffects, logoDraft, showBefore]);
+  }, [editing, draftAdjust, draftEffects, logoDrafts, showBefore]);
 
   const paintPreview = useCallback(async () => {
     const state = previewRenderRef.current;
@@ -613,11 +715,11 @@ export default function EntryVisualsStudio({
     if (!person) return;
     state.busy = true;
     try {
-      const { adjust, effects, badgeLogo, before } = draftRef.current;
+      const { adjust, effects, logoDrafts: drafts, before } = draftRef.current;
       const shown = before ? { ...effects, color: DEFAULT_GIRIS_COLOR } : effects;
       const { canvas, info } = await renderGirisVisual(person, adjust, shown, {
         scale: PREVIEW_SCALE,
-        badgeLogo,
+        layouts: layoutsFor(person, drafts),
       });
       const target = previewCanvasRef.current;
       if (target && editingRef.current === person) {
@@ -634,11 +736,19 @@ export default function EntryVisualsStudio({
         void paintPreview();
       }
     }
-  }, []);
+  }, [layoutsFor]);
 
   useEffect(() => {
     if (editing) void paintPreview();
-  }, [editing, draftAdjust, draftEffects, logoDraft, showBefore, paintPreview]);
+  }, [editing, draftAdjust, draftEffects, logoDrafts, showBefore, paintPreview]);
+
+  const seedLogoDrafts = (person: Profile) => {
+    const next: Record<string, GirisBadgeLogo> = {};
+    for (const slot of logoSlotsFor(person)) {
+      next[slot.key] = layoutForKey(slot.key, slot.fallback);
+    }
+    setLogoDrafts(next);
+  };
 
   const openEditor = (person: Profile) => {
     setPreviewReady(false);
@@ -647,7 +757,7 @@ export default function EntryVisualsStudio({
     setDraftEffects(effectsFor(person));
     const grid = savedGrid || DEFAULT_GIRIS_ALIGN_GRID;
     setGridDraft({ v: [...grid.v], h: [...grid.h] });
-    setLogoDraft({ ...(savedLogo || DEFAULT_GIRIS_BADGE_LOGO) });
+    seedLogoDrafts(person);
     setEditing(person);
   };
 
@@ -655,22 +765,42 @@ export default function EntryVisualsStudio({
     if (!editing || !settingsReady) return;
     const grid = savedGrid || DEFAULT_GIRIS_ALIGN_GRID;
     setGridDraft({ v: [...grid.v], h: [...grid.h] });
-    setLogoDraft({ ...(savedLogo || DEFAULT_GIRIS_BADGE_LOGO) });
-  }, [editing, settingsReady, savedGrid, savedLogo]);
+  }, [editing, settingsReady, savedGrid]);
+
+  // Logo taslakları yalnızca kişi değişince veya ayarlar ilk kez yüklenince
+  // kurulur. Kayıt settings'i yenileyince sürgüdeki yer eski konuma dönmesin.
+  const editingKey = editing?.key ?? null;
+  useEffect(() => {
+    if (!editing || !settingsReady) return;
+    seedLogoDrafts(editing);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- settings değişince taslağı ezme
+  }, [editingKey, settingsReady]);
 
   const saveDraft = async () => {
     if (!editing) return;
     const entry: PersonSettings = { adjust: draftAdjust };
     if (!sameJson(draftEffects, defaults)) entry.effects = draftEffects;
     await saveSettings(editing.key, entry);
+    for (const slot of logoSlotsFor(editing)) {
+      const draft = logoDrafts[slot.key];
+      if (!draft) continue;
+      const raw = settings[slot.key];
+      const saved = isBadgeLogoValue(raw)
+        ? normalizeGirisBadgeLogo(raw, slot.fallback)
+        : null;
+      if (saved && sameGirisBadgeLogo(draft, saved)) continue;
+      if (!saved && sameGirisBadgeLogo(draft, slot.fallback)) continue;
+      await saveSettings(slot.key, normalizeGirisBadgeLogo(draft, slot.fallback));
+    }
   };
 
   const saveGridDraft = async () => {
     await saveSettings(GIRIS_ALIGN_GRID_KEY, normalizeGirisAlignGrid(gridDraft));
   };
 
-  const saveLogoDraft = async () => {
-    await saveSettings(GIRIS_BADGE_LOGO_KEY, normalizeGirisBadgeLogo(logoDraft));
+  const saveLogoSlot = async (key: string, fallback: GirisBadgeLogo) => {
+    const draft = logoDrafts[key] || fallback;
+    await saveSettings(key, normalizeGirisBadgeLogo(draft, fallback));
   };
 
   const reloadPhoto = async (person: Profile) => {
@@ -691,10 +821,24 @@ export default function EntryVisualsStudio({
     setShowBefore(false);
   };
 
+  const logosDirty = Boolean(
+    canSave &&
+      editing &&
+      logoSlotsFor(editing).some((slot) => {
+        const value = logoDrafts[slot.key] || slot.fallback;
+        const raw = settings[slot.key];
+        const saved = isBadgeLogoValue(raw)
+          ? normalizeGirisBadgeLogo(raw, slot.fallback)
+          : slot.fallback;
+        return !sameGirisBadgeLogo(value, saved);
+      })
+  );
   const dirty = Boolean(
     canSave &&
       editing &&
-      (!sameJson(draftAdjust, adjustFor(editing)) || !sameJson(draftEffects, effectsFor(editing)))
+      (logosDirty ||
+        !sameJson(draftAdjust, adjustFor(editing)) ||
+        !sameJson(draftEffects, effectsFor(editing)))
   );
   const { requestClose, dialog: unsavedDialog } = useUnsavedChangesGuard({
     dirty,
@@ -735,7 +879,7 @@ export default function EntryVisualsStudio({
       override?.effects || effectsFor(person),
       {
         bleed,
-        badgeLogo: editing ? logoDraft : activeLogo,
+        layouts: layoutsFor(person, editing?.key === person.key ? logoDrafts : undefined),
       }
     ).then((r) => r.canvas);
 
@@ -1190,92 +1334,105 @@ export default function EntryVisualsStudio({
                   ) : null}
 
                   <p className="mt-4 text-[12px] leading-relaxed text-[var(--z-muted)]">
-                    Fotoğrafı önizlemede sürükleyerek kaydırın. Segment logosu (LUXURY / TİCARİ) üst köşede
-                    çizilir; konum/boyut bir kez kaydedilince tüm giriş görsellerinde ortak olur. Grid yalnızca
-                    hizalama içindir, PNG/PDF’ye çizilmez.
+                    Fotoğrafı önizlemede sürükleyerek kaydırın. Sol global, sağ ofis ve takım
+                    logolarının yeri ayrı kaydedilir; bir tür kaydedilince o logoyu kullanan
+                    herkeste aynı yer ve ölçüde durur. Grid PNG/PDF’ye çizilmez.
                   </p>
 
-                  {editing.specialty ? (
-                    <p className="mt-3 text-[12px] text-[var(--z-muted)]">
-                      Segment logo: <span className="text-[var(--z-fg)]">{editing.specialty}</span>
-                    </p>
-                  ) : (
-                    <p className="mt-3 text-[12px] text-[var(--z-muted)]">
-                      Bu danışmanda LUXURY/TİCARİ segmenti yok — üst logo çizilmez.
-                    </p>
-                  )}
+                  <p className="mt-3 text-[12px] text-[var(--z-muted)]">
+                    {editing.globalMark === 'luxury'
+                      ? 'Sol: Luxury Global'
+                      : editing.globalMark === 'commercial'
+                        ? 'Sol: Commercial Global'
+                        : 'Sol global logo yok'}
+                    {' · '}
+                    {editing.specialty === 'LUXURY'
+                      ? 'Sağ: Ofis Luxury'
+                      : editing.specialty === 'TİCARİ'
+                        ? 'Sağ: Ofis Ticari'
+                        : 'Ofis logosu yok'}
+                    {editing.teamName ? ` · Takım: ${editing.teamName}` : ''}
+                  </p>
 
                   <Slider label="Boyut" value={draftAdjust.scale} min={0.6} max={1.6} step={0.01} format={(v) => `%${Math.round(v * 100)}`} onChange={(v) => setDraftAdjust((c) => ({ ...c, scale: v }))} />
                   <Slider label="Yatay" value={draftAdjust.dx} min={-OFFSET_LIMIT} max={OFFSET_LIMIT} step={1} format={(v) => `${v}px`} onChange={(v) => setDraftAdjust((c) => ({ ...c, dx: v }))} />
                   <Slider label="Dikey" value={draftAdjust.dy} min={-OFFSET_LIMIT} max={OFFSET_LIMIT} step={1} format={(v) => `${v}px`} onChange={(v) => setDraftAdjust((c) => ({ ...c, dy: v }))} />
 
-                  <div className="mt-6 border-t border-[var(--z-border)] pt-5">
-                    <p className="text-[12px] font-medium text-[var(--z-fg)]">Segment logosu</p>
-                    <p className="mt-1 text-[11px] leading-relaxed text-[var(--z-muted)]">
-                      LUXURY / commercial · konum ve boyut ortak · sistem kaydı
-                    </p>
-                    <Slider
-                      label="Logo boyutu"
-                      value={logoDraft.width}
-                      min={80}
-                      max={900}
-                      step={4}
-                      format={(v) => `${v}px`}
-                      onChange={(v) =>
-                        setLogoDraft((current) =>
-                          normalizeGirisBadgeLogo({ ...current, width: v })
-                        )
-                      }
-                    />
-                    <Slider
-                      label="Logo yatay"
-                      value={logoDraft.x}
-                      min={0}
-                      max={GIRIS_CANVAS.width}
-                      step={4}
-                      format={(v) => `${v}px`}
-                      onChange={(v) =>
-                        setLogoDraft((current) =>
-                          normalizeGirisBadgeLogo({ ...current, x: v })
-                        )
-                      }
-                    />
-                    <Slider
-                      label="Logo dikey"
-                      value={logoDraft.y}
-                      min={0}
-                      max={Math.round(GIRIS_CANVAS.height / 2)}
-                      step={4}
-                      format={(v) => `${v}px`}
-                      onChange={(v) =>
-                        setLogoDraft((current) =>
-                          normalizeGirisBadgeLogo({ ...current, y: v })
-                        )
-                      }
-                    />
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        disabled={!canSave || !logoDirty}
-                        onClick={() => void saveLogoDraft()}
-                        className="z-btn-ghost px-3 py-1.5 text-[12px] disabled:opacity-40"
-                      >
-                        Logo’yu kaydet
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLogoDraft({ ...DEFAULT_GIRIS_BADGE_LOGO })}
-                        className="z-btn-ghost px-3 py-1.5 text-[12px]"
-                      >
-                        Sıfırla
-                      </button>
-                      {savedLogo ? (
-                        <span className="self-center text-[10px] text-[var(--z-muted)]">
-                          Kayıtlı
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
+                  {logoSlotsFor(editing).map((slot) => {
+                    const value = logoDrafts[slot.key] || slot.fallback;
+                    const savedRaw = settings[slot.key];
+                    const saved = isBadgeLogoValue(savedRaw)
+                      ? normalizeGirisBadgeLogo(savedRaw, slot.fallback)
+                      : null;
+                    const dirtySlot = Boolean(
+                      canSave && !sameGirisBadgeLogo(value, saved || slot.fallback)
+                    );
+                    const setSlot = (patch: Partial<GirisBadgeLogo>) =>
+                      setLogoDrafts((current) => ({
+                        ...current,
+                        [slot.key]: normalizeGirisBadgeLogo(
+                          { ...value, ...patch },
+                          slot.fallback
+                        ),
+                      }));
+                    return (
+                      <div key={slot.key} className="mt-6 border-t border-[var(--z-border)] pt-5">
+                        <p className="text-[12px] font-medium text-[var(--z-fg)]">{slot.label}</p>
+                        <p className="mt-1 text-[11px] leading-relaxed text-[var(--z-muted)]">
+                          {slot.caption}
+                        </p>
+                        <Slider
+                          label="Logo boyutu"
+                          value={value.width}
+                          min={80}
+                          max={1600}
+                          step={4}
+                          format={(v) => `${v}px`}
+                          onChange={(v) => setSlot({ width: v })}
+                        />
+                        <Slider
+                          label="Logo yatay"
+                          value={value.x}
+                          min={0}
+                          max={GIRIS_CANVAS.width}
+                          step={4}
+                          format={(v) => `${v}px`}
+                          onChange={(v) => setSlot({ x: v })}
+                        />
+                        <Slider
+                          label="Logo dikey"
+                          value={value.y}
+                          min={0}
+                          max={1600}
+                          step={4}
+                          format={(v) => `${v}px`}
+                          onChange={(v) => setSlot({ y: v })}
+                        />
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={!canSave || !dirtySlot}
+                            onClick={() => void saveLogoSlot(slot.key, slot.fallback)}
+                            className="z-btn-ghost px-3 py-1.5 text-[12px] disabled:opacity-40"
+                          >
+                            Bu logoyu kaydet
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSlot(slot.fallback)}
+                            className="z-btn-ghost px-3 py-1.5 text-[12px]"
+                          >
+                            Sıfırla
+                          </button>
+                          {saved ? (
+                            <span className="self-center text-[10px] text-[var(--z-muted)]">
+                              Kayıtlı
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
 
                   <GirisAlignGridControls
                     grid={gridDraft}
