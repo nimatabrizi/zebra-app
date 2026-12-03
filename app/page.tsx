@@ -99,6 +99,7 @@ import AnniversaryStudio from '../components/AnniversaryStudio';
 import EntryVisualsStudio from '../components/EntryVisualsStudio';
 import CondolenceStudio from '../components/CondolenceStudio';
 import WelcomeStudio from '../components/WelcomeStudio';
+import RentIncreaseStudio from '../components/RentIncreaseStudio';
 import UserManagement from '../components/UserManagement';
 import {
   buildConsultantNav,
@@ -4211,6 +4212,19 @@ const [username, setUsername] = useState('');
                 }
               >
                 <CondolenceStudio isActive={activeTab === 'studio-vefat'} />
+              </div>
+            )}
+
+            {canSeePersonelStudios(role, fullName) && (
+              <div
+                aria-hidden={activeTab !== 'studio-kira-artisi'}
+                className={
+                  activeTab === 'studio-kira-artisi'
+                    ? ''
+                    : 'z-offscreen fixed left-[-100000px] top-0 w-[1280px] pointer-events-none'
+                }
+              >
+                <RentIncreaseStudio isActive={activeTab === 'studio-kira-artisi'} />
               </div>
             )}
 

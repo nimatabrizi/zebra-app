@@ -71,6 +71,7 @@ export const CORE_LIVE_TABS = [
   'studio-giris',
   'studio-vefat',
   'studio-hos-geldin',
+  'studio-kira-artisi',
   'islem-kapatma',
   'islemler',
   'ivo-harita',
@@ -142,6 +143,7 @@ function sharedProductModules(options?: {
   includeGiris?: boolean;
   includeVefat?: boolean;
   includeHosGeldin?: boolean;
+  includeKiraArtisi?: boolean;
 }): SidebarItem[] {
   const includeMusteri = options?.includeMusteri !== false;
   const includeTopluUretim = options?.includeTopluUretim === true;
@@ -152,6 +154,7 @@ function sharedProductModules(options?: {
   const includeGiris = options?.includeGiris === true;
   const includeVefat = options?.includeVefat === true;
   const includeHosGeldin = options?.includeHosGeldin === true;
+  const includeKiraArtisi = options?.includeKiraArtisi === true;
   const kurumsalLeaves: SidebarLeaf[] = [
     ...(includeTopluUretim
       ? [{ id: 'studio-toplu', label: 'Toplu Üretim', isEnabled: true }]
@@ -179,6 +182,9 @@ function sharedProductModules(options?: {
       : []),
     ...(includeVefat
       ? [{ id: 'studio-vefat', label: 'Vefat Görseli', isEnabled: true }]
+      : []),
+    ...(includeKiraArtisi
+      ? [{ id: 'studio-kira-artisi', label: 'Kira Artışı', isEnabled: true }]
       : []),
   ];
   return [
@@ -332,6 +338,7 @@ export function buildConsultantNav(options?: NavAccessOptions): SidebarItem[] {
       includeGiris: personelStudios,
       includeVefat: personelStudios,
       includeHosGeldin: nima,
+      includeKiraArtisi: personelStudios,
     }),
     {
       id: 'randevu-sistemi',
@@ -377,6 +384,7 @@ export function buildManagerNav(
       includeGiris: personelStudios,
       includeVefat: personelStudios,
       includeHosGeldin: nima,
+      includeKiraArtisi: personelStudios,
     }),
     {
       id: 'randevu-sistemi',
@@ -477,7 +485,8 @@ export function isLiveContentTab(
     id === 'studio-yaka-karti' ||
     id === 'studio-dogum-gunu' ||
     id === 'studio-yil-donumu' ||
-    id === 'studio-vefat'
+    id === 'studio-vefat' ||
+    id === 'studio-kira-artisi'
   ) {
     return canSeePersonelStudios(role, fullName);
   }
