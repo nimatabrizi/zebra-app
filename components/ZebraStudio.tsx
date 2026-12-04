@@ -26,7 +26,11 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
-import { usesManagerShell } from '../lib/authIdentity';
+import {
+  hidesPortfolioShade,
+  usesManagerShell,
+  usesPlainIdentityText,
+} from '../lib/authIdentity';
 import { toTurkishUpper } from '../lib/formatName';
 import {
   SOCIAL_STUDIO_CANVAS,
@@ -199,7 +203,12 @@ function PortalWhen({
 }
 
 /** gap: alttaki tamamen saydam satırların görsel yüksekliğine oranı; aspectHW: yükseklik/genişlik. */
-type PhotoBottomGap = { gap: number; aspectHW: number };
+type PhotoBottomGap = {
+  gap: number;
+  /** Üstteki tamamen saydam satırların görsel yüksekliğine oranı (kafa kesilmesin diye). */
+  topGap: number;
+  aspectHW: number;
+};
 
 const photoBottomGapCache = new Map<string, PhotoBottomGap>();
 
@@ -223,15 +232,20 @@ function measurePhotoBottomGap(
     if (!context) return null;
     context.drawImage(image, 0, 0, width, height);
     const pixels = context.getImageData(0, 0, width, height).data;
-    let emptyRows = 0;
-    scan: for (let y = height - 1; y >= 0; y -= 1) {
+    const rowIsEmpty = (y: number) => {
       for (let x = 0; x < width; x += 1) {
-        if (pixels[(y * width + x) * 4 + 3]! > 16) break scan;
+        if (pixels[(y * width + x) * 4 + 3]! > 16) return false;
       }
-      emptyRows += 1;
-    }
+      return true;
+    };
+    let emptyRows = 0;
+    for (let y = height - 1; y >= 0 && rowIsEmpty(y); y -= 1) emptyRows += 1;
+    let emptyTopRows = 0;
+    for (let y = 0; y < height && rowIsEmpty(y); y += 1) emptyTopRows += 1;
+    const fullyEmpty = emptyRows >= height;
     const result: PhotoBottomGap = {
-      gap: emptyRows >= height ? 0 : Math.min(0.25, emptyRows / height),
+      gap: fullyEmpty ? 0 : Math.min(0.25, emptyRows / height),
+      topGap: fullyEmpty ? 0 : emptyTopRows / height,
       aspectHW: image.naturalHeight / image.naturalWidth,
     };
     photoBottomGapCache.set(src, result);
@@ -240,6 +254,20 @@ function measurePhotoBottomGap(
     // CORS başlığı yoksa tuval okunamaz; fotoğraf olduğu gibi kalır.
     return null;
   }
+}
+
+/**
+ * Fotoğrafın opak alanı (üst ve alt boşluk düşülmüş) kutu yüksekliğini aşmayacak
+ * en büyük ölçek. Alt boşluk kadar aşağı kaydırma zaten uygulandığı için hesaba katılır.
+ */
+function maxScaleKeepingTop(
+  photoGap: PhotoBottomGap,
+  renderedHeight: number,
+  boxHeight: number
+): number {
+  const occupied = 1 - photoGap.topGap - photoGap.gap;
+  if (occupied <= 0 || renderedHeight <= 0) return Number.POSITIVE_INFINITY;
+  return boxHeight / (renderedHeight * occupied);
 }
 
 function IdentityLayer({
@@ -288,6 +316,8 @@ function IdentityLayer({
   // Unvan ↔ isim ve unvan ↔ telefon arası eşit boşluk
   const titleGap = post ? 10 : 12;
   const right = side === 'right';
+  // Meltem Çümen: ad, unvan ve telefon efektsiz (gölge/kontur yok).
+  const plainIdentityText = usesPlainIdentityText(profile.rawName || profile.name);
   // object-contain kutuyu ortalar; köşeye dayamak için kutuyu tuvalin dışına taşır
   const edgeOffset = partnership ? (post ? -70 : -80) : post ? -70 : -55;
   const [measuredPhoto, setMeasuredPhoto] = useState<
@@ -298,7 +328,19 @@ function IdentityLayer({
       ? measuredPhoto
       : photoBottomGapCache.get(photoSrc)
     : undefined;
-  const photoScale = partnership ? 1.05 : 1.08;
+  const desiredPhotoScale = partnership ? 1.05 : 1.08;
+  // Kafa kutunun üstünden taşmasın: ölçek, fotoğrafın opak alanı kutuya sığacak
+  // kadar sınırlanır. Ölçüm yoksa eski ölçek kullanılır.
+  const photoScale = photoGap
+    ? Math.min(
+        desiredPhotoScale,
+        maxScaleKeepingTop(
+          photoGap,
+          Math.min(portraitWidth * photoGap.aspectHW, portraitHeight),
+          portraitHeight
+        )
+      )
+    : desiredPhotoScale;
   // Alttaki saydam satırlar silüeti footer çizgisinden koparmasın.
   const photoShift = photoGap?.gap
     ? photoGap.gap *
@@ -343,8 +385,9 @@ function IdentityLayer({
           />
         ) : null}
 
-        {photoSrc && !failed ? (
+        {photoSrc && !failed && !hidesPortfolioShade(profile.rawName || profile.name) ? (
           // Gradient yalnızca PNG silüeti üzerinde; kutu boşluğuna taşmasın.
+          // Meltem Çümen'de radyal karartma da çizilmez.
           // data-photo-gradient: export öncesi mask, gömülü data URL ile senkronlanır.
           <div
             data-photo-gradient
@@ -398,8 +441,10 @@ function IdentityLayer({
           left: right ? undefined : post ? 60 : 55,
           right: right ? (post ? 60 : 55) : undefined,
           width: partnership ? (post ? 455 : 475) : post ? 540 : 580,
-          textShadow:
-            '0 3px 2px rgba(0,0,0,.95), 0 0 12px rgba(0,0,0,.85)',
+          // text-shadow miras alınır; ad, unvan ve telefon birlikte etkilenir.
+          textShadow: plainIdentityText
+            ? 'none'
+            : '0 3px 2px rgba(0,0,0,.95), 0 0 12px rgba(0,0,0,.85)',
         }}
       >
         <p
@@ -1237,13 +1282,15 @@ export default function ZebraStudio({
                   )}
                 </div>
 
-                <div
-                  className="absolute inset-0 z-[1] pointer-events-none"
-                  style={{
-                    background:
-                      'linear-gradient(to bottom, rgba(8,20,35,.38) 0%, rgba(8,20,35,0) 35%, rgba(3,12,24,.05) 50%, rgba(2,10,20,.82) 100%)',
-                  }}
-                />
+                {hidesPortfolioShade(profile.rawName || profile.name) ? null : (
+                  <div
+                    className="absolute inset-0 z-[1] pointer-events-none"
+                    style={{
+                      background:
+                        'linear-gradient(to bottom, rgba(8,20,35,.38) 0%, rgba(8,20,35,0) 35%, rgba(3,12,24,.05) 50%, rgba(2,10,20,.82) 100%)',
+                    }}
+                  />
+                )}
 
                 <div
                   className="absolute z-[3] pointer-events-none"

@@ -292,6 +292,30 @@ function normalizePersonKey(fullName: string): string {
     .trim();
 }
 
+/**
+ * Yeni Portföy'de bu danışmanlar ana danışman olarak seçildiğinde üst-alt
+ * karartma gradient'i çizilmez. Tam ad eşleşmesi (Meltem Çümen).
+ */
+const NO_PORTFOLIO_SHADE_NAMES = ['meltem cumen'] as const;
+
+export function hidesPortfolioShade(fullName: string | null | undefined): boolean {
+  if (!fullName || typeof fullName !== 'string') return false;
+  const normalized = normalizePersonKey(fullName);
+  return NO_PORTFOLIO_SHADE_NAMES.some((name) => normalized === name);
+}
+
+/**
+ * Sosyal medya kimlik metni (ad, unvan, telefon) efektsiz: gölge ve kontur yok.
+ * Tam ad eşleşmesi (Meltem Çümen).
+ */
+const PLAIN_IDENTITY_TEXT_NAMES = ['meltem cumen'] as const;
+
+export function usesPlainIdentityText(fullName: string | null | undefined): boolean {
+  if (!fullName || typeof fullName !== 'string') return false;
+  const normalized = normalizePersonKey(fullName);
+  return PLAIN_IDENTITY_TEXT_NAMES.some((name) => normalized === name);
+}
+
 /** İsimle kilitli hesap (silinemez) — Nima, Cansu Koç, Elizaveta */
 export function isNamedUserAdmin(
   fullName: string | null | undefined
