@@ -17,10 +17,14 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
-import { resolveConsultantTitle } from '../lib/consultantTitles';
+import {
+  DEFAULT_CONSULTANT_TITLE,
+  resolveConsultantTitle,
+} from '../lib/consultantTitles';
 import {
   matchTeamDef,
   resolveTeamAwareTitle,
+  TEAM_DEFS,
   TEAM_LEADER_TITLE,
 } from '../lib/rankingTeamVisuals';
 import { resolveConsultantPhotoUrl, toStudioDisplayName } from '../lib/studioAssets';
@@ -197,10 +201,48 @@ type TitleGroup = (typeof TITLE_GROUP_ORDER)[number];
 function resolveTitleGroup(title: string): TitleGroup | null {
   const key = title.normalize('NFC').trim().toLocaleLowerCase('tr-TR');
   if (key === 'personel') return 'Personel';
-  if (key.includes('danışman') || key === TEAM_LEADER_TITLE.toLocaleLowerCase('tr-TR')) {
+  // "Takım Lideri" ve "Prime Team Takım Lideri" gibi varyantlar
+  if (
+    key.includes('danışman') ||
+    key.includes(TEAM_LEADER_TITLE.toLocaleLowerCase('tr-TR'))
+  ) {
     return 'Danışmanlar';
   }
   return null;
+}
+
+/**
+ * Giriş görselleri unvanı:
+ * - Takım lideri → "{Takım} Takım Lideri"
+ * - Danışman varyantları (Ticari/Luxury vb.) → "Gayrimenkul Danışmanı"
+ * - Personel / Broker / Pilot vb. → olduğu gibi
+ */
+function resolveGirisDisplayTitle(
+  key: string,
+  rawUnvan: string,
+  teamDisplayName: string | null
+): string {
+  const base = resolveTeamAwareTitle(
+    key,
+    resolveConsultantTitle(null, rawUnvan)
+  );
+  const leaderTeam =
+    (teamDisplayName
+      ? { displayName: teamDisplayName }
+      : null) ||
+    (base === TEAM_LEADER_TITLE
+      ? TEAM_DEFS.find((def) => def.leaders.includes(key)) || null
+      : null);
+  if (base === TEAM_LEADER_TITLE) {
+    return leaderTeam?.displayName
+      ? `${leaderTeam.displayName} ${TEAM_LEADER_TITLE}`
+      : TEAM_LEADER_TITLE;
+  }
+  const normalized = base.normalize('NFC').toLocaleLowerCase('tr-TR');
+  if (normalized.includes('danışman')) {
+    return DEFAULT_CONSULTANT_TITLE;
+  }
+  return base;
 }
 
 function matchesTitleFilter(title: string, groups: string[]) {
@@ -466,9 +508,10 @@ export default function EntryVisualsStudio({
           key,
           name,
           displayName: toStudioDisplayName(name),
-          title: resolveTeamAwareTitle(
+          title: resolveGirisDisplayTitle(
             key,
-            resolveConsultantTitle(name, String(record.unvan || ''))
+            String(record.unvan || ''),
+            team?.displayName || null
           ),
           specialty: resolveSpecialty(
             record.segment,
