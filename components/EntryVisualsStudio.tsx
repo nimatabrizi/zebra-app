@@ -208,19 +208,29 @@ function resolveTitleGroup(title: string): TitleGroup | null {
   return null;
 }
 
+const TEAM_WORD_TR = 'Takım';
+
 /**
- * Takım adında "Team" kelimesi varsa "Takım" tekrarlanmaz:
- * "Prime Team" → "Prime Team Lideri", "Best Sellers" → "Best Sellers Takım Lideri".
+ * Lider unvanı her zaman "… Takım Lideri" biçimindedir.
+ * Takım adındaki "Team" → "Takım": "West Team" → "West Takım Lideri".
+ * Team geçmeyen: "Best Sellers" → "Best Sellers Takım Lideri".
  */
 function teamLeaderTitle(teamDisplayName: string): string {
-  const words = teamDisplayName
+  // "Team" kelimesi "Takım" olur; "Prime Team" → "Prime Takım Lideri"
+  const name = teamDisplayName
     .normalize('NFC')
+    .trim()
+    .split(/\s+/)
+    .map((word) =>
+      word.toLocaleLowerCase('tr-TR') === 'team' ? TEAM_WORD_TR : word
+    )
+    .join(' ');
+  const hasTakimWord = name
     .toLocaleLowerCase('tr-TR')
-    .split(/\s+/);
-  const hasTeamWord = words.includes('team');
-  return hasTeamWord
-    ? `${teamDisplayName} Lideri`
-    : `${teamDisplayName} ${TEAM_LEADER_TITLE}`;
+    .split(/\s+/)
+    .includes(TEAM_WORD_TR.toLocaleLowerCase('tr-TR'));
+  const withTakim = hasTakimWord ? name : `${name} ${TEAM_WORD_TR}`;
+  return `${withTakim} Lideri`;
 }
 
 /**
