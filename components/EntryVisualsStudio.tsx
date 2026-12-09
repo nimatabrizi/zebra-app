@@ -201,19 +201,31 @@ type TitleGroup = (typeof TITLE_GROUP_ORDER)[number];
 function resolveTitleGroup(title: string): TitleGroup | null {
   const key = title.normalize('NFC').trim().toLocaleLowerCase('tr-TR');
   if (key === 'personel') return 'Personel';
-  // "Takım Lideri" ve "Prime Team Takım Lideri" gibi varyantlar
-  if (
-    key.includes('danışman') ||
-    key.includes(TEAM_LEADER_TITLE.toLocaleLowerCase('tr-TR'))
-  ) {
+  // "Takım Lideri", "Best Sellers Takım Lideri", "Prime Team Lideri" gibi varyantlar
+  if (key.includes('danışman') || key.includes('lideri')) {
     return 'Danışmanlar';
   }
   return null;
 }
 
 /**
+ * Takım adında "Team" kelimesi varsa "Takım" tekrarlanmaz:
+ * "Prime Team" → "Prime Team Lideri", "Best Sellers" → "Best Sellers Takım Lideri".
+ */
+function teamLeaderTitle(teamDisplayName: string): string {
+  const words = teamDisplayName
+    .normalize('NFC')
+    .toLocaleLowerCase('tr-TR')
+    .split(/\s+/);
+  const hasTeamWord = words.includes('team');
+  return hasTeamWord
+    ? `${teamDisplayName} Lideri`
+    : `${teamDisplayName} ${TEAM_LEADER_TITLE}`;
+}
+
+/**
  * Giriş görselleri unvanı:
- * - Takım lideri → "{Takım} Takım Lideri"
+ * - Takım lideri → "{Takım} Takım Lideri" (takım adında Team yoksa)
  * - Danışman varyantları (Ticari/Luxury vb.) → "Gayrimenkul Danışmanı"
  * - Personel / Broker / Pilot vb. → olduğu gibi
  */
@@ -235,7 +247,7 @@ function resolveGirisDisplayTitle(
       : null);
   if (base === TEAM_LEADER_TITLE) {
     return leaderTeam?.displayName
-      ? `${leaderTeam.displayName} ${TEAM_LEADER_TITLE}`
+      ? teamLeaderTitle(leaderTeam.displayName)
       : TEAM_LEADER_TITLE;
   }
   const normalized = base.normalize('NFC').toLocaleLowerCase('tr-TR');
